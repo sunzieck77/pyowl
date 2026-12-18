@@ -501,6 +501,75 @@
       animation: demoDotBlink 1.4s ease-in-out infinite;
     }
 
+    /* ==================== CUTE BUBBLE TEA / SMOOTHIE VENDING MACHINE ==================== */
+    .vm-awning-boba {
+      background: repeating-linear-gradient(
+        90deg,
+        #FF8FAB 0px,
+        #FF8FAB 18px,
+        #FFF0F5 18px,
+        #FFF0F5 36px
+      );
+    }
+    .vm-awning-smoothie {
+      background: repeating-linear-gradient(
+        90deg,
+        #34D399 0px,
+        #34D399 18px,
+        #FEF3C7 18px,
+        #FEF3C7 36px
+      );
+    }
+    .vm-screen-glass {
+      background: linear-gradient(160deg, #1E293B 0%, #0F172A 100%);
+      box-shadow: inset 0 2px 12px rgba(0, 0, 0, 0.45);
+    }
+    @keyframes vmModuleSnap {
+      0% { opacity: 0; transform: translateY(14px) scale(0.92); }
+      65% { opacity: 1; transform: translateY(-3px) scale(1.02); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .vm-snap-in {
+      animation: vmModuleSnap 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    @keyframes vmCupDrop {
+      0% { opacity: 0; transform: translateY(-36px) scale(0.75) rotate(-6deg); }
+      65% { opacity: 1; transform: translateY(4px) scale(1.07) rotate(3deg); }
+      82% { transform: translateY(-2px) scale(0.98) rotate(-1deg); }
+      100% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
+    }
+    .vm-cup-drop {
+      animation: vmCupDrop 0.62s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    @keyframes vmBobaBob {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-3px); }
+    }
+    .vm-bob {
+      animation: vmBobaBob 2.4s ease-in-out infinite;
+    }
+    @keyframes vmLedGlow {
+      0%, 100% { text-shadow: 0 0 6px rgba(253, 224, 71, 0.45); }
+      50% { text-shadow: 0 0 14px rgba(253, 224, 71, 0.9); }
+    }
+    .vm-led-text {
+      animation: vmLedGlow 2.2s ease-in-out infinite;
+    }
+
+    /* Ultra-Clean 320px Small Mobile Screen Support */
+    @media (max-width: 360px) {
+      main {
+        padding-left: 0.5rem !important;
+        padding-right: 0.5rem !important;
+      }
+      .demo-stage {
+        border-radius: 1.25rem;
+      }
+      .vm-shell-pad {
+        padding: 0.625rem !important;
+      }
+    }
+
     @media print {
       @page {
         size: landscape;
@@ -3067,7 +3136,18 @@
       // Resume / Continue Session Persistence ("ทำต่อ")
       lastLesson: null,
       draftKey: '',
-      draftTyped: ''
+      draftTyped: '',
+
+      // Mini-Game: Bubble Tea & Smoothie Vending Machine (if/elif/else)
+      mgStage: 0,
+      mgCompletedStages: new Set(),
+      mgCodes: { s1: '', s2: '', s3: '', s4: '' },
+      mgHintStep: 0,
+      mgShowRef: false,
+      mgTestMode: false,
+      mgTestMenuVal: '1',
+      mgTestOrderVal: '1',
+      mgTestResult: null
     };
 
     const LESSON_META = {
@@ -3136,6 +3216,8 @@
             State.draftKey = '';
             State.draftTyped = '';
           }
+        } else if (State.view === 'minigame') {
+          State.lastLesson = 'minigame';
         }
         const payload = {
           completedLessons: [...State.completedLessons],
@@ -3148,6 +3230,11 @@
           certStudentName: State.certStudentName,
           certStudentClass: State.certStudentClass,
           lastLesson: State.lastLesson,
+          minigame: {
+            stage: State.mgStage,
+            completedStages: [...State.mgCompletedStages],
+            codes: State.mgCodes
+          },
           indices: {
             lesson0: State.l0Index,
             lesson1: State.l1Index,
@@ -3230,8 +3317,20 @@
         if (typeof data.certStudentName === 'string') State.certStudentName = data.certStudentName;
         if (typeof data.certStudentClass === 'string') State.certStudentClass = data.certStudentClass;
 
-        if (typeof data.lastLesson === 'string' && COURSE_LESSON_KEYS.includes(data.lastLesson)) {
+        if (typeof data.lastLesson === 'string' && (COURSE_LESSON_KEYS.includes(data.lastLesson) || data.lastLesson === 'minigame')) {
           State.lastLesson = data.lastLesson;
+        }
+        if (data.minigame && typeof data.minigame === 'object') {
+          if (Number.isFinite(data.minigame.stage)) State.mgStage = Math.max(0, Math.min(4, Math.floor(data.minigame.stage)));
+          if (Array.isArray(data.minigame.completedStages)) State.mgCompletedStages = new Set(data.minigame.completedStages);
+          if (data.minigame.codes && typeof data.minigame.codes === 'object') {
+            State.mgCodes = {
+              s1: String(data.minigame.codes.s1 || ''),
+              s2: String(data.minigame.codes.s2 || ''),
+              s3: String(data.minigame.codes.s3 || ''),
+              s4: String(data.minigame.codes.s4 || '')
+            };
+          }
         }
         if (data.indices && typeof data.indices === 'object') {
           State.l0Index = clampLessonIndex('lesson0', data.indices.lesson0);
@@ -3325,7 +3424,18 @@
         };
       };
 
-      // 1. Prefer the exact lesson the student was last active in if still mid-way
+      // 1. Prefer the exact lesson (or mini-game) the student was last active in if still mid-way
+      if (State.lastLesson === 'minigame' && State.mgStage > 0) {
+        return {
+          mode: 'in-progress',
+          lessonKey: 'minigame',
+          idx: State.mgStage,
+          total: 4,
+          pct: Math.round((State.mgStage / 4) * 100),
+          meta: { short: '🧋 มินิเกม', title: 'ตู้กดน้ำชานมไข่มุก (if-else)' },
+          subLabel: `ด่านที่ ${State.mgStage}/4`
+        };
+      }
       if (State.lastLesson && LESSON_META[State.lastLesson]) {
         const target = buildInProgress(State.lastLesson);
         if (target) return target;
@@ -3410,6 +3520,10 @@
         State.view = 'menu';
         resetStepState();
         render();
+        return;
+      }
+      if (target.lessonKey === 'minigame') {
+        openMinigame({ restart: false });
         return;
       }
       openLesson(target.lessonKey, { restart: false });
@@ -3499,7 +3613,7 @@
         const piece = document.createElement('div');
         piece.className = 'confetti-piece';
         const size = 7 + Math.random() * 8;
-        piece.style.left = (Math.random() * 100) + 'vw';
+        piece.style.left = (2 + Math.random() * 92) + 'vw';
         piece.style.width = size + 'px';
         piece.style.height = (size * (0.6 + Math.random() * 0.8)) + 'px';
         piece.style.backgroundColor = colors[i % colors.length];
@@ -3511,15 +3625,253 @@
       }
     }
 
+    function focusInputEl(el) {
+      if (!el || el.readOnly || el.disabled) return;
+      try { el.focus({ preventScroll: true }); } catch (_) { try { el.focus(); } catch (__) {} }
+      const len = (el.value || '').length;
+      try { el.setSelectionRange(len, len); } catch (_) {}
+    }
+
     function focusCodeInput() {
+      const el = document.getElementById('code-input');
+      focusInputEl(el);
       requestAnimationFrame(() => {
-        const el = document.getElementById('code-input');
-        if (el && !el.readOnly) {
-          el.focus();
-          const len = el.value.length;
-          try { el.setSelectionRange(len, len); } catch (_) {}
+        const cur = document.getElementById('code-input');
+        if (cur && !cur.readOnly && !cur.disabled && document.activeElement !== cur) {
+          focusInputEl(cur);
         }
       });
+    }
+
+    function autoFocusActiveField() {
+      const candidates = [
+        document.getElementById('mg-term-input'),
+        document.getElementById('terminal-input'),
+        document.getElementById('code-input'),
+        document.getElementById('cert-input-name')
+      ];
+      const target = candidates.find(el => el && !el.readOnly && !el.disabled && el.offsetParent !== null);
+      if (!target) return;
+      focusInputEl(target);
+      requestAnimationFrame(() => {
+        if (document.body.contains(target) && !target.readOnly && !target.disabled && document.activeElement !== target) {
+          focusInputEl(target);
+        }
+      });
+    }
+
+    /* Rock-Solid In-Place Guided Follow Engine (Never Destroys Input / Never Drops Mobile Keyboard!) */
+    function setupLiveFollowSurface(opts) {
+      const {
+        surfaceId,
+        target,
+        centered = false,
+        showLineNumbers = false,
+        autoIndent = false,
+        checkCase = false,
+        defaultMsg = '',
+        readyMsg = 'พิมพ์ครบแล้ว! กดปุ่ม RUN ด้านล่างได้เลย ✨',
+        onRun
+      } = opts;
+
+      const input = document.getElementById('code-input');
+      const surface = document.getElementById(surfaceId);
+      const runBtn = document.getElementById('btn-run-code');
+      const linesHost = document.getElementById('follow-code-lines');
+      const statusHost = document.getElementById('follow-status-bar');
+      const owlHost = document.getElementById('follow-owl');
+      const msgHost = document.getElementById('follow-msg');
+      const indentHost = document.getElementById('follow-indent-bar');
+
+      if (!input || !surface || input.readOnly) return;
+
+      let isComposing = false;
+
+      const syncUI = (triggerShake = false) => {
+        const nextChar = State.typed.length < target.length ? target[State.typed.length] : null;
+        if (linesHost) {
+          linesHost.innerHTML = renderGuidedCodeLines(target, State.typed, {
+            centered,
+            showLineNumbers,
+            showCaret: true
+          });
+          scheduleFitGuidedLines();
+        }
+        if (owlHost) {
+          const mood = State.isReadyToRun ? 'glow' : State.wrongFlash ? 'oops' : 'idle';
+          owlHost.innerHTML = renderOwlSVG(mood);
+        }
+        if (msgHost) {
+          msgHost.textContent = State.isReadyToRun ? readyMsg : defaultMsg;
+        }
+        if (indentHost) {
+          if (State.l5AutoIndentNotice) {
+            indentHost.className = 'relative z-20 rounded-xl bg-duo-greenLight/75 border border-duo-green/40 px-3 py-1.5 text-xs font-extrabold text-duo-greenDark anim-pop-fast';
+            indentHost.textContent = State.l5AutoIndentNotice;
+          } else {
+            indentHost.className = 'hidden';
+            indentHost.textContent = '';
+          }
+        }
+        surface.classList.remove('animate-shake', 'border-duo-red', 'border-duo-green', 'ring-4', 'ring-duo-green/15', 'border-gray-200', 'focus-within:border-duo-blue');
+        if (State.wrongFlash) {
+          surface.classList.add('border-duo-red');
+          if (triggerShake) {
+            void surface.offsetWidth;
+            surface.classList.add('animate-shake');
+          }
+        } else if (State.isReadyToRun) {
+          surface.classList.add('border-duo-green', 'ring-4', 'ring-duo-green/15');
+        } else {
+          surface.classList.add('border-gray-200', 'focus-within:border-duo-blue');
+        }
+
+        if (statusHost) {
+          const tapLabel = nextChar === '\n'
+            ? (autoIndent && State.typed.endsWith(':') ? 'Enter ↵ (ย่อหน้า)' : 'Enter ↵')
+            : nextChar === ' ' ? 'Space' : (nextChar !== null ? escapeHTML(nextChar) : '');
+          statusHost.innerHTML = `
+            ${State.errorMsg ? `
+              <span class="px-2.5 py-1 rounded-xl bg-duo-redLight text-duo-redDark text-xs font-bold">${escapeHTML(State.errorMsg)}</span>
+            ` : !State.isReadyToRun && nextChar !== null ? `
+              <button id="btn-follow-tap-char" type="button" class="duo-btn px-3 py-1 rounded-xl bg-duo-blueLight border border-duo-blue/40 text-duo-blueDark font-mono text-xs font-extrabold">
+                👆 แตะพิมพ์: ${tapLabel}
+              </button>
+            ` : ''}
+            ${State.typed.length > 0 ? `
+              <button id="btn-guided-backspace" type="button" class="duo-btn px-2.5 py-1 rounded-xl bg-gray-100 hover:bg-gray-200 border border-gray-200 text-duo-muted hover:text-duo-ink font-mono text-xs font-extrabold">
+                ⌫ ลบ
+              </button>
+            ` : ''}
+          `;
+          const tapBtn = document.getElementById('btn-follow-tap-char');
+          const bsBtn = document.getElementById('btn-guided-backspace');
+          if (tapBtn && nextChar !== null) {
+            tapBtn.addEventListener('pointerdown', (e) => e.preventDefault());
+            tapBtn.addEventListener('mousedown', (e) => e.preventDefault());
+            tapBtn.addEventListener('click', () => handleVal(State.typed + nextChar, true));
+          }
+          if (bsBtn) {
+            bsBtn.addEventListener('pointerdown', (e) => e.preventDefault());
+            bsBtn.addEventListener('mousedown', (e) => e.preventDefault());
+            bsBtn.addEventListener('click', () => handleVal(State.typed.slice(0, -1), true));
+          }
+        }
+
+        if (runBtn) {
+          runBtn.disabled = !State.isReadyToRun;
+          runBtn.className = `duo-btn w-full sm:w-auto justify-center px-7 py-2.5 rounded-2xl font-extrabold text-sm sm:text-base flex items-center gap-2 ${
+            State.isReadyToRun ? 'btn-run-glow cursor-pointer' : 'bg-gray-200 text-gray-400 border-b-4 border-gray-300 cursor-not-allowed'
+          }`;
+        }
+      };
+
+      const handleVal = (rawVal, syncInputEl = false) => {
+        let val = String(rawVal || '').replace(/\r\n/g, '\n');
+
+        if (val.length < State.typed.length) {
+          if (autoIndent && State.typed.endsWith(':\n    ') && val === State.typed.slice(0, -1)) {
+            val = State.typed.slice(0, -5);
+            syncInputEl = true;
+          }
+          State.typed = target.startsWith(val) ? val : State.typed.slice(0, val.length);
+          State.isReadyToRun = false;
+          State.errorMsg = '';
+          State.wrongFlash = false;
+          State.l5AutoIndentNotice = '';
+          if (syncInputEl || input.value !== State.typed) {
+            input.value = State.typed;
+            try { input.setSelectionRange(State.typed.length, State.typed.length); } catch (_) {}
+          }
+          scheduleSaveProgress();
+          syncUI(false);
+          return;
+        }
+
+        let autoIndentMsg = '';
+        if (autoIndent && target.startsWith(val) && val.endsWith(':\n') && target.startsWith(val + '    ')) {
+          val = val + '    ';
+          autoIndentMsg = '✨ กด Enter หลัง : ย่อหน้าอัตโนมัติให้แล้ว!';
+          syncInputEl = true;
+        }
+
+        if (target.startsWith(val)) {
+          State.typed = val;
+          State.errorMsg = '';
+          State.wrongFlash = false;
+          if (autoIndent) State.l5AutoIndentNotice = autoIndentMsg;
+          if (val === target) {
+            State.isReadyToRun = true;
+            SoundEngine.playReadyGlow();
+          } else {
+            State.isReadyToRun = false;
+            SoundEngine.playKeyPop(val.length);
+          }
+          if (syncInputEl || input.value !== State.typed) {
+            input.value = State.typed;
+            try { input.setSelectionRange(State.typed.length, State.typed.length); } catch (_) {}
+          }
+          scheduleSaveProgress();
+          syncUI(false);
+          return;
+        }
+
+        // Wrong character -> revert input value IN PLACE without blurring keyboard!
+        const expected = target[State.typed.length];
+        const typedCh = val[State.typed.length] || '';
+        let hintMsg = `ตัวต่อไปต้อง${getNextKeyHint(expected)}`;
+        if (autoIndent && expected === ':') {
+          hintMsg = 'อย่าลืมปิดท้ายด้วยโคล่อน : (ENG + Shift + ;)';
+        } else if (expected && isAsciiLetter(expected) && /[\u0E00-\u0E7F]/.test(typedCh)) {
+          hintMsg = `สลับคีย์บอร์ดเป็น ENG แล้วพิมพ์ "${expected}"`;
+        } else if (expected && /[\u0E00-\u0E7F]/.test(expected) && isAsciiLetter(typedCh)) {
+          hintMsg = `สลับคีย์บอร์ดเป็น TH เพื่อพิมพ์ "${expected}"`;
+        } else if (checkCase && expected && typedCh && expected.toLowerCase() === typedCh.toLowerCase() && expected !== typedCh) {
+          hintMsg = expected === expected.toUpperCase()
+            ? `ต้องเป็นตัวพิมพ์ใหญ่ "${expected}" (กด Shift)`
+            : `ต้องเป็นตัวพิมพ์เล็ก "${expected}"`;
+        }
+
+        State.errorMsg = hintMsg;
+        State.wrongFlash = true;
+        input.value = State.typed;
+        try { input.setSelectionRange(State.typed.length, State.typed.length); } catch (_) {}
+        SoundEngine.playError();
+        syncUI(true);
+      };
+
+      surface.addEventListener('click', (e) => {
+        if (!e.target.closest('button')) focusInputEl(input);
+      });
+
+      input.addEventListener('compositionstart', () => { isComposing = true; });
+      input.addEventListener('compositionend', () => {
+        isComposing = false;
+        handleVal(input.value, false);
+      });
+      input.addEventListener('input', () => {
+        if (isComposing) {
+          const cur = input.value.replace(/\r\n/g, '\n');
+          if (target.startsWith(cur)) handleVal(cur, false);
+          return;
+        }
+        handleVal(input.value, false);
+      });
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && State.isReadyToRun) {
+          e.preventDefault();
+          if (onRun) onRun();
+        }
+      });
+
+      if (runBtn) {
+        runBtn.addEventListener('click', () => {
+          if (!State.isReadyToRun) return;
+          if (onRun) onRun();
+        });
+      }
+
+      syncUI(false);
     }
 
     function updateHeaderVisibility() {
@@ -3537,7 +3889,15 @@
       header.classList.remove('hidden');
 
       const meta = LESSON_META[State.view];
-      if (meta && progWrap && progFill && stepLabel && menuBtn) {
+      if (State.view === 'minigame' && progWrap && progFill && stepLabel && menuBtn) {
+        const st = Math.max(0, Math.min(4, State.mgStage || 0));
+        const pct = st === 0 ? 8 : Math.round((st / 4) * 100);
+        progWrap.classList.remove('hidden');
+        menuBtn.classList.remove('hidden');
+        progFill.className = `progress-fill h-full rounded-full ${st === 4 ? 'bg-emerald-500' : 'bg-pink-500'}`;
+        progFill.style.width = `${pct}%`;
+        stepLabel.textContent = st === 0 ? '🧋 มินิเกม' : `ด่าน ${st}/4`;
+      } else if (meta && progWrap && progFill && stepLabel && menuBtn) {
         const steps = meta.steps();
         const total = Math.max(1, steps.length - 1);
         const idx = Math.max(0, Math.min(State[meta.idxKey] || 0, steps.length - 1));
@@ -3983,6 +4343,58 @@
           <!-- Organized Lesson Cards -->
           <div class="space-y-2.5">
             ${cardsHTML}
+
+            <!-- Mini-Game Card: Bubble Tea & Smoothie Vending Machine (Always Unlocked!) -->
+            ${(() => {
+              const mgInProg = State.mgStage > 0;
+              const mgDone = State.mgCompletedStages.has(4);
+              const mgPct = mgDone ? 100 : (mgInProg ? Math.round((State.mgStage / 4) * 100) : 0);
+              return `
+                <div class="relative group">
+                  <button
+                    id="btn-open-minigame"
+                    type="button"
+                    class="duo-btn w-full text-left rounded-2xl border-2 border-b-4 border-pink-400/75 border-b-pink-500 bg-gradient-to-br from-pink-50/75 via-white to-amber-50/40 hover:bg-pink-50 px-4 py-3.5 transition"
+                  >
+                    <div class="flex items-center gap-3.5">
+                      <span class="w-11 h-11 rounded-2xl bg-pink-500 text-white font-black text-xl flex items-center justify-center shrink-0 shadow-2xs">
+                        ${mgDone ? '✓' : '🧋'}
+                      </span>
+                      <div class="flex-1 min-w-0">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                          <span class="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-pink-100 text-pink-700">มินิเกม • if-else</span>
+                          ${mgDone ? '<span class="px-1.5 py-0.5 rounded-md bg-duo-greenLight text-duo-greenDark text-[10px] font-extrabold">✓ ผ่านแล้ว</span>' : ''}
+                          ${mgInProg && !mgDone ? `<span class="px-1.5 py-0.5 rounded-md bg-duo-blueLight text-duo-blueDark text-[10px] font-extrabold">ด่าน ${State.mgStage}/4</span>` : ''}
+                        </div>
+                        <div class="font-display font-black text-base sm:text-lg text-duo-ink leading-snug truncate mt-0.5">ตู้กดน้ำชานมไข่มุก & น้ำปั่น</div>
+                        <div class="text-xs font-medium text-duo-muted truncate">เล่นได้เลย! พิมพ์สดขึ้นจอตู้แบบเรียลไทม์</div>
+                      </div>
+                      <div class="shrink-0 flex flex-col items-end gap-1 ${mgInProg ? 'pr-7' : ''}">
+                        <span class="px-2.5 py-1 rounded-xl text-xs font-extrabold ${
+                          mgInProg ? 'bg-duo-green text-white shadow-2xs' : 'bg-pink-100 text-pink-700'
+                        }">
+                          ${mgInProg ? '▶ ทำต่อ' : 'เล่นเลย ➜'}
+                        </span>
+                      </div>
+                    </div>
+                    ${mgPct > 0 && !mgDone ? `
+                      <div class="mt-2.5 w-full h-1.5 rounded-full bg-pink-100 overflow-hidden">
+                        <div class="progress-fill h-full rounded-full bg-pink-500" style="width: ${mgPct}%"></div>
+                      </div>
+                    ` : ''}
+                  </button>
+                  ${mgInProg ? `
+                    <button
+                      id="btn-restart-minigame"
+                      type="button"
+                      title="เริ่มมินิเกมใหม่"
+                      aria-label="เริ่มมินิเกมใหม่"
+                      class="absolute top-3 right-3 w-7 h-7 rounded-xl bg-gray-100 hover:bg-gray-200 text-duo-muted hover:text-duo-ink text-xs font-black flex items-center justify-center transition z-10"
+                    >↻</button>
+                  ` : ''}
+                </div>
+              `;
+            })()}
           </div>
 
           <!-- Compact Footer Row: Certificate + Playground -->
@@ -4051,6 +4463,22 @@
           openLesson(key, { restart: true });
         });
       });
+
+      const mgBtn = document.getElementById('btn-open-minigame');
+      if (mgBtn) {
+        mgBtn.addEventListener('click', () => {
+          SoundEngine.playReadyGlow();
+          openMinigame({ restart: false });
+        });
+      }
+      const mgRestartBtn = document.getElementById('btn-restart-minigame');
+      if (mgRestartBtn) {
+        mgRestartBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          SoundEngine.playKeyPop(0);
+          openMinigame({ restart: true });
+        });
+      }
 
       const certBtn = document.getElementById('btn-open-cert');
       if (certBtn) {
@@ -5978,12 +6406,10 @@
       });
     }
 
-    /* L5-5: Guided Follow Typing With Auto-Indent After ":" + Enter (Supports Both Fixed & input() Code!) */
+    /* L5-5: Guided Follow Typing With Auto-Indent After ":" + Enter (Zero Keyboard Drop on Mobile!) */
     function renderL5Follow(step) {
       const stage = document.getElementById('lesson-stage');
       const target = step.targetCode;
-      const typedLen = State.typed.length;
-      const nextChar = typedLen < target.length ? target[typedLen] : null;
       const codeLinesHTML = renderGuidedCodeLines(target, State.typed, {
         centered: false,
         showLineNumbers: true,
@@ -5991,12 +6417,12 @@
       });
 
       stage.innerHTML = `
-        <div class="max-w-lg mx-auto py-3 sm:py-6 space-y-5">
+        <div class="max-w-lg mx-auto py-3 sm:py-6 space-y-4">
           <div class="flex items-start gap-3 sm:gap-4">
-            ${renderOwlSVG(State.hasRun ? 'happy' : State.runWaitingInput ? 'thinking' : State.isReadyToRun ? 'glow' : State.wrongFlash ? 'oops' : 'idle')}
+            <div id="follow-owl">${renderOwlSVG(State.hasRun ? 'happy' : State.runWaitingInput ? 'thinking' : State.isReadyToRun ? 'glow' : State.wrongFlash ? 'oops' : 'idle')}</div>
             <div class="flex-1 min-w-0 bg-[#F9FAFB] border-2 border-gray-200 rounded-3xl px-4 py-3.5">
               <div class="text-[11px] font-extrabold text-emerald-700 mb-0.5">ลงมือทำพร้อมตัวอย่าง</div>
-              <p class="font-bold text-sm sm:text-base text-duo-ink leading-snug">
+              <p id="follow-msg" class="font-bold text-sm sm:text-base text-duo-ink leading-snug">
                 ${State.hasRun ? 'เยี่ยมมาก! ใช้เงื่อนไข if / else พร้อมย่อหน้าอัตโนมัติถูกต้องเป๊ะเลย 🎉'
                   : State.runWaitingInput ? 'โค้ดรันแล้ว! พิมพ์คำตอบลงในหน้าจอดำด้านล่างแล้วกด "ส่งค่า" เลย ⌨️'
                   : State.isReadyToRun ? 'พิมพ์ครบทุกบรรทัดแล้ว! กดปุ่ม RUN ด้านล่างได้เลย ✨'
@@ -6005,7 +6431,7 @@
             </div>
           </div>
 
-          <div id="l5-typing-surface" class="relative rounded-3xl border-2 ${State.wrongFlash ? 'animate-shake border-duo-red' : State.isReadyToRun ? 'border-duo-green ring-4 ring-duo-green/15' : 'border-gray-200 focus-within:border-duo-blue'} bg-white p-4 sm:p-5 space-y-4 cursor-text">
+          <div id="l5-typing-surface" class="relative rounded-3xl border-2 ${State.wrongFlash ? 'border-duo-red' : State.isReadyToRun ? 'border-duo-green ring-4 ring-duo-green/15' : 'border-gray-200 focus-within:border-duo-blue'} bg-white p-4 sm:p-5 space-y-4 cursor-text">
             <textarea
               id="code-input"
               rows="5"
@@ -6015,34 +6441,17 @@
               autocapitalize="off"
               spellcheck="false"
               ${State.runWaitingInput || State.hasRun ? 'readonly' : ''}
-              class="opacity-0 absolute inset-0 w-full h-full cursor-text resize-none"
+              class="opacity-0 absolute inset-0 w-full h-full cursor-text resize-none text-base"
             >${escapeHTML(State.typed)}</textarea>
 
-            <div class="rounded-2xl bg-[#F8FAFC] border border-gray-200/80 px-3 py-2.5">
+            <div id="follow-code-lines" class="rounded-2xl bg-[#F8FAFC] border border-gray-200/80 px-3 py-2.5">
               ${codeLinesHTML}
             </div>
 
-            ${State.l5AutoIndentNotice ? `
-              <div class="relative z-20 rounded-xl bg-duo-greenLight/75 border border-duo-green/40 px-3 py-1.5 text-xs font-extrabold text-duo-greenDark animate-pop">
-                ${escapeHTML(State.l5AutoIndentNotice)}
-              </div>
-            ` : ''}
+            <div id="follow-indent-bar" class="hidden"></div>
 
             <div class="relative z-20 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-gray-100">
-              <div class="min-h-[28px] flex flex-wrap items-center gap-2">
-                ${State.errorMsg ? `
-                  <span class="px-2.5 py-1 rounded-xl bg-duo-redLight text-duo-redDark text-xs font-bold">${escapeHTML(State.errorMsg)}</span>
-                ` : !State.isReadyToRun && nextChar !== null ? `
-                  <button id="btn-l5-tap-char" type="button" class="duo-btn px-3 py-1 rounded-xl bg-duo-blueLight border border-duo-blue/40 text-duo-blueDark font-mono text-xs font-extrabold">
-                    👆 แตะพิมพ์: ${nextChar === '\n' ? (State.typed.endsWith(':') ? 'Enter ↵ (ย่อหน้าอัตโนมัติ)' : 'Enter ↵ (ขึ้นบรรทัดใหม่)') : nextChar === ' ' ? 'Space' : escapeHTML(nextChar)}
-                  </button>
-                ` : ''}
-                ${!State.hasRun && !State.runWaitingInput && State.typed.length > 0 ? `
-                  <button id="btn-guided-backspace" type="button" class="duo-btn px-2.5 py-1 rounded-xl bg-gray-100 hover:bg-gray-200 border border-gray-200 text-duo-muted hover:text-duo-ink font-mono text-xs font-extrabold">
-                    ⌫ ลบ
-                  </button>
-                ` : ''}
-              </div>
+              <div id="follow-status-bar" class="min-h-[28px] flex flex-wrap items-center gap-2"></div>
 
               ${!State.hasRun && !State.runWaitingInput ? `
                 <button
@@ -6072,13 +6481,7 @@
         </div>
       `;
 
-      const input = document.getElementById('code-input');
-      const surface = document.getElementById('l5-typing-surface');
-      const runBtn = document.getElementById('btn-run-code');
-      const tapBtn = document.getElementById('btn-l5-tap-char');
-      const bsBtn = document.getElementById('btn-guided-backspace');
       const nextBtn = document.getElementById('btn-l5-next');
-
       const stepInteractiveRun = () => {
         const prog = evaluatePythonProgram(State.typed, State.runInputValues);
         if (prog.waitingInput) {
@@ -6108,78 +6511,15 @@
       };
 
       if (!State.runWaitingInput && !State.hasRun) {
-        surface.addEventListener('click', (e) => {
-          if (!e.target.closest('button')) {
-            input.focus();
-            input.setSelectionRange(input.value.length, input.value.length);
-          }
-        });
-      }
-
-      const handleVal = (rawVal) => {
-        let val = rawVal.replace(/\r\n/g, '\n');
-
-        // Deleting: if deleting inside auto-inserted 4 spaces after '\n', delete back to before '\n' cleanly
-        if (val.length < State.typed.length) {
-          if (State.typed.endsWith(':\n    ') && val === State.typed.slice(0, -1)) {
-            val = State.typed.slice(0, -5);
-          }
-          State.typed = target.startsWith(val) ? val : State.typed.slice(0, val.length);
-          State.isReadyToRun = false;
-          State.errorMsg = '';
-          State.wrongFlash = false;
-          State.l5AutoIndentNotice = '';
-          render();
-          focusCodeInput();
-          return;
-        }
-
-        // AUTO-INDENT magic in Guided mode: pressing Enter after ":" automatically inserts the 4 spaces!
-        let autoIndentMsg = '';
-        if (target.startsWith(val) && val.endsWith(':\n') && target.startsWith(val + '    ')) {
-          val = val + '    ';
-          autoIndentMsg = '✨ ปิดท้ายด้วย : แล้วกด Enter — ระบบย่อหน้าอัตโนมัติให้แล้ว!';
-        }
-
-        if (target.startsWith(val)) {
-          State.typed = val;
-          State.errorMsg = '';
-          State.wrongFlash = false;
-          State.l5AutoIndentNotice = autoIndentMsg;
-          if (val === target) {
-            State.isReadyToRun = true;
-            SoundEngine.playReadyGlow();
-          } else {
-            State.isReadyToRun = false;
-            SoundEngine.playKeyPop(val.length);
-          }
-          render();
-          focusCodeInput();
-          return;
-        }
-
-        const expected = target[State.typed.length];
-        const typedCh = val[State.typed.length] || '';
-        let hintMsg = `ตัวต่อไปต้อง${getNextKeyHint(expected)}`;
-        if (expected === ':') {
-          hintMsg = 'อย่าลืมปิดท้ายเงื่อนไขด้วยโคล่อน : เสมอนะ! (สลับ ENG แล้วกด Shift + ;)';
-        } else if (expected && isAsciiLetter(expected) && /[\u0E00-\u0E7F]/.test(typedCh)) {
-          hintMsg = `สลับคีย์บอร์ดเป็นภาษาอังกฤษ (ENG) แล้วพิมพ์ "${expected}" นะ!`;
-        } else if (expected && /[\u0E00-\u0E7F]/.test(expected) && isAsciiLetter(typedCh)) {
-          hintMsg = `สลับคีย์บอร์ดเป็นภาษาไทย (TH) เพื่อพิมพ์คำว่า "${expected}" นะ!`;
-        }
-        State.errorMsg = hintMsg;
-        State.wrongFlash = true;
-        SoundEngine.playError();
-        render();
-        focusCodeInput();
-      };
-
-      if (input && !State.runWaitingInput && !State.hasRun) {
-        input.addEventListener('input', () => handleVal(input.value));
-        input.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' && State.isReadyToRun) {
-            e.preventDefault();
+        setupLiveFollowSurface({
+          surfaceId: 'l5-typing-surface',
+          target,
+          centered: false,
+          showLineNumbers: true,
+          autoIndent: true,
+          defaultMsg: step.owlText,
+          readyMsg: 'พิมพ์ครบทุกบรรทัดแล้ว! กดปุ่ม RUN ด้านล่างได้เลย ✨',
+          onRun: () => {
             State.runInputValues = [];
             State.runTrace = [];
             SoundEngine.playKeyPop(4);
@@ -6187,17 +6527,7 @@
           }
         });
       }
-      if (tapBtn && nextChar !== null) tapBtn.addEventListener('click', () => handleVal(State.typed + nextChar));
-      if (bsBtn) bsBtn.addEventListener('click', () => handleVal(State.typed.slice(0, -1)));
-      if (runBtn) {
-        runBtn.addEventListener('click', () => {
-          if (!State.isReadyToRun) return;
-          State.runInputValues = [];
-          State.runTrace = [];
-          SoundEngine.playKeyPop(4);
-          stepInteractiveRun();
-        });
-      }
+
       bindInteractiveTerminalForm((ans) => {
         State.runTrace.push({ prompt: State.runWaitingInput.prompt, answer: ans });
         State.runInputValues.push(ans);
@@ -7220,12 +7550,10 @@
       });
     }
 
-    /* L1-3: Guided Single-Line Follow Typing (Continuous Word Flow, Never Wraps on Narrow Screens) */
+    /* L1-3: Guided Single-Line Follow Typing (Zero Keyboard Drop on Mobile!) */
     function renderL1Follow(step) {
       const stage = document.getElementById('lesson-stage');
       const target = step.targetCode;
-      const typedLen = State.typed.length;
-      const nextChar = typedLen < target.length ? target[typedLen] : null;
       const codeLinesHTML = renderGuidedCodeLines(target, State.typed, {
         centered: true,
         showLineNumbers: false,
@@ -7233,20 +7561,18 @@
       });
 
       stage.innerHTML = `
-        <div class="max-w-lg mx-auto py-3 sm:py-6 space-y-5">
-          <!-- Owl + Message -->
+        <div class="max-w-lg mx-auto py-3 sm:py-6 space-y-4">
           <div class="flex items-start gap-3 sm:gap-4">
-            ${renderOwlSVG(State.hasRun ? 'happy' : State.isReadyToRun ? 'glow' : State.wrongFlash ? 'oops' : 'idle')}
+            <div id="follow-owl">${renderOwlSVG(State.hasRun ? 'happy' : State.isReadyToRun ? 'glow' : State.wrongFlash ? 'oops' : 'idle')}</div>
             <div class="flex-1 min-w-0 bg-[#F9FAFB] border-2 border-gray-200 rounded-3xl px-4 py-3.5">
               <div class="text-[11px] font-extrabold text-duo-blueDark mb-0.5">ทำตามตัวอย่าง</div>
-              <p class="font-bold text-sm sm:text-base text-duo-ink leading-snug">
-                ${State.hasRun ? 'เยี่ยมมาก! พิมพ์ถูกต้องทุกตัวแล้ว 🎉' : State.isReadyToRun ? 'พิมพ์ครบแล้ว! กดปุ่ม RUN ด้านล่างได้เลย (หรือกดลบแก้ไขได้) ✨' : escapeHTML(step.owlText)}
+              <p id="follow-msg" class="font-bold text-sm sm:text-base text-duo-ink leading-snug">
+                ${State.hasRun ? 'เยี่ยมมาก! พิมพ์ถูกต้องทุกตัวแล้ว 🎉' : State.isReadyToRun ? 'พิมพ์ครบแล้ว! กดปุ่ม RUN ด้านล่างได้เลย ✨' : escapeHTML(step.owlText)}
               </p>
             </div>
           </div>
 
-          <!-- Clean Continuous Typing Area -->
-          <div id="l1-typing-surface" class="relative rounded-3xl border-2 ${State.wrongFlash ? 'animate-shake border-duo-red' : State.isReadyToRun ? 'border-duo-green ring-4 ring-duo-green/15' : 'border-gray-200 focus-within:border-duo-blue'} bg-white p-4 sm:p-5 space-y-4 cursor-text">
+          <div id="l1-typing-surface" class="relative rounded-3xl border-2 ${State.wrongFlash ? 'border-duo-red' : State.isReadyToRun ? 'border-duo-green ring-4 ring-duo-green/15' : 'border-gray-200 focus-within:border-duo-blue'} bg-white p-4 sm:p-5 space-y-4 cursor-text">
             <input
               id="code-input"
               type="text"
@@ -7257,28 +7583,15 @@
               spellcheck="false"
               ${State.hasRun ? 'readonly' : ''}
               aria-label="พิมพ์ตามตัวอย่าง"
-              class="opacity-0 absolute inset-0 w-full h-full cursor-text"
+              class="opacity-0 absolute inset-0 w-full h-full cursor-text text-base"
             />
 
-            <div class="rounded-2xl bg-[#F8FAFC] border border-gray-200/80 px-3 py-2.5">
+            <div id="follow-code-lines" class="rounded-2xl bg-[#F8FAFC] border border-gray-200/80 px-3 py-2.5">
               ${codeLinesHTML}
             </div>
 
             <div class="relative z-20 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-gray-100">
-              <div class="min-h-[28px] flex flex-wrap items-center gap-2">
-                ${State.errorMsg ? `
-                  <span class="px-2.5 py-1 rounded-xl bg-duo-redLight text-duo-redDark text-xs font-bold">${escapeHTML(State.errorMsg)}</span>
-                ` : !State.isReadyToRun && nextChar !== null ? `
-                  <button id="btn-l1-tap-char" type="button" class="duo-btn px-3 py-1 rounded-xl bg-duo-blueLight border border-duo-blue/40 text-duo-blueDark font-mono text-xs font-extrabold">
-                    👆 แตะพิมพ์: ${nextChar === ' ' ? 'Space' : escapeHTML(nextChar)}
-                  </button>
-                ` : ''}
-                ${!State.hasRun && State.typed.length > 0 ? `
-                  <button id="btn-guided-backspace" type="button" class="duo-btn px-2.5 py-1 rounded-xl bg-gray-100 hover:bg-gray-200 border border-gray-200 text-duo-muted hover:text-duo-ink font-mono text-xs font-extrabold">
-                    ⌫ ลบ
-                  </button>
-                ` : ''}
-              </div>
+              <div id="follow-status-bar" class="min-h-[28px] flex flex-wrap items-center gap-2"></div>
 
               ${!State.hasRun ? `
                 <button
@@ -7306,88 +7619,26 @@
         </div>
       `;
 
-      const input = document.getElementById('code-input');
-      const surface = document.getElementById('l1-typing-surface');
-      const runBtn = document.getElementById('btn-run-code');
-      const tapBtn = document.getElementById('btn-l1-tap-char');
-      const bsBtn = document.getElementById('btn-guided-backspace');
       const nextBtn = document.getElementById('btn-l1-next');
-
       if (!State.hasRun) {
-        surface.addEventListener('click', (e) => {
-          if (!e.target.closest('button')) {
-            input.focus();
-            input.setSelectionRange(input.value.length, input.value.length);
+        setupLiveFollowSurface({
+          surfaceId: 'l1-typing-surface',
+          target,
+          centered: true,
+          showLineNumbers: false,
+          checkCase: true,
+          defaultMsg: step.owlText,
+          readyMsg: 'พิมพ์ครบแล้ว! กดปุ่ม RUN ด้านล่างได้เลย ✨',
+          onRun: () => {
+            State.hasRun = true;
+            State.runOutput = step.expectedOutput;
+            State.errorMsg = '';
+            SoundEngine.playSuccess();
+            State.l1CompletedIds.add(step.id);
+            render();
           }
         });
       }
-
-      const handleVal = (val) => {
-        if (val.length < State.typed.length) {
-          State.typed = target.startsWith(val) ? val : State.typed.slice(0, val.length);
-          State.isReadyToRun = false;
-          State.errorMsg = '';
-          State.wrongFlash = false;
-          render();
-          focusCodeInput();
-          return;
-        }
-        if (target.startsWith(val)) {
-          State.typed = val;
-          State.errorMsg = '';
-          State.wrongFlash = false;
-          if (val === target) {
-            State.isReadyToRun = true;
-            SoundEngine.playReadyGlow();
-          } else {
-            State.isReadyToRun = false;
-            SoundEngine.playKeyPop(val.length);
-          }
-          render();
-          focusCodeInput();
-          return;
-        }
-        const expected = target[State.typed.length];
-        const typedCh = val[State.typed.length] || '';
-        let hintMsg = `ตัวต่อไปต้อง${getNextKeyHint(expected)}`;
-        if (expected && isAsciiLetter(expected) && /[\u0E00-\u0E7F]/.test(typedCh)) {
-          hintMsg = `สลับคีย์บอร์ดเป็นภาษาอังกฤษ (ENG) แล้วพิมพ์ "${expected}" นะ!`;
-        } else if (expected && /[\u0E00-\u0E7F]/.test(expected) && isAsciiLetter(typedCh)) {
-          hintMsg = `สลับคีย์บอร์ดเป็นภาษาไทย (TH) เพื่อพิมพ์คำว่า "${expected}" นะ!`;
-        } else if (expected && typedCh && expected.toLowerCase() === typedCh.toLowerCase() && expected !== typedCh) {
-          hintMsg = expected === expected.toUpperCase()
-            ? `ต้องเป็นตัวพิมพ์ใหญ่ "${expected}" นะ (กด Shift ค้างไว้)`
-            : `ต้องเป็นตัวพิมพ์เล็ก "${expected}" นะ (ปิด Caps Lock ด้วย)`;
-        }
-        State.errorMsg = hintMsg;
-        State.wrongFlash = true;
-        SoundEngine.playError();
-        render();
-        focusCodeInput();
-      };
-
-      const doRun = () => {
-        if (!State.isReadyToRun) return;
-        State.hasRun = true;
-        State.runOutput = step.expectedOutput;
-        State.errorMsg = '';
-        SoundEngine.playSuccess();
-        State.l1CompletedIds.add(step.id);
-        render();
-      };
-
-      if (!State.hasRun) {
-        input.addEventListener('input', () => handleVal(input.value));
-        input.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' && State.isReadyToRun) {
-            e.preventDefault();
-            doRun();
-          }
-        });
-      }
-      if (tapBtn && nextChar !== null) tapBtn.addEventListener('click', () => handleVal(State.typed + nextChar));
-      if (bsBtn) bsBtn.addEventListener('click', () => handleVal(State.typed.slice(0, -1)));
-      if (runBtn) runBtn.addEventListener('click', doRun);
       if (nextBtn) nextBtn.addEventListener('click', () => advanceLesson1(step.id));
       scheduleFitGuidedLines();
     }
@@ -8221,12 +8472,10 @@
       });
     }
 
-    /* L2-5: Guided Multi-Line Follow Typing (Continuous Word Flow, Auto-Fits Without Wrapping) */
+    /* L2-5: Guided Multi-Line Follow Typing (Zero Keyboard Drop on Mobile!) */
     function renderL2FollowProgram(step) {
       const stage = document.getElementById('lesson-stage');
       const target = step.targetCode;
-      const typedLen = State.typed.length;
-      const nextChar = typedLen < target.length ? target[typedLen] : null;
       const codeLinesHTML = renderGuidedCodeLines(target, State.typed, {
         centered: false,
         showLineNumbers: true,
@@ -8234,19 +8483,18 @@
       });
 
       stage.innerHTML = `
-        <div class="max-w-lg mx-auto py-3 sm:py-6 space-y-5">
+        <div class="max-w-lg mx-auto py-3 sm:py-6 space-y-4">
           <div class="flex items-start gap-3 sm:gap-4">
-            ${renderOwlSVG(State.hasRun ? 'happy' : State.isReadyToRun ? 'glow' : State.wrongFlash ? 'oops' : 'idle')}
+            <div id="follow-owl">${renderOwlSVG(State.hasRun ? 'happy' : State.isReadyToRun ? 'glow' : State.wrongFlash ? 'oops' : 'idle')}</div>
             <div class="flex-1 min-w-0 bg-[#F9FAFB] border-2 border-gray-200 rounded-3xl px-4 py-3.5">
               <div class="text-[11px] font-extrabold text-duo-blueDark mb-0.5">ลงมือทำพร้อมตัวอย่าง</div>
-              <p class="font-bold text-sm sm:text-base text-duo-ink leading-snug">
-                ${State.hasRun ? 'ยอดเยี่ยม! สร้างตัวแปรและสั่ง print สำเร็จแล้ว 🎉' : State.isReadyToRun ? 'พิมพ์ครบทุกบรรทัดแล้ว! กดปุ่ม RUN เลย (หรือกดลบแก้ไขได้) ✨' : escapeHTML(step.owlText)}
+              <p id="follow-msg" class="font-bold text-sm sm:text-base text-duo-ink leading-snug">
+                ${State.hasRun ? 'ยอดเยี่ยม! สร้างตัวแปรและสั่ง print สำเร็จแล้ว 🎉' : State.isReadyToRun ? 'พิมพ์ครบทุกบรรทัดแล้ว! กดปุ่ม RUN เลย ✨' : escapeHTML(step.owlText)}
               </p>
             </div>
           </div>
 
-          <!-- Multi-Line Continuous Typing Surface -->
-          <div id="l2-typing-surface" class="relative rounded-3xl border-2 ${State.wrongFlash ? 'animate-shake border-duo-red' : State.isReadyToRun ? 'border-duo-green ring-4 ring-duo-green/15' : 'border-gray-200 focus-within:border-duo-blue'} bg-white p-4 sm:p-5 space-y-4 cursor-text">
+          <div id="l2-typing-surface" class="relative rounded-3xl border-2 ${State.wrongFlash ? 'border-duo-red' : State.isReadyToRun ? 'border-duo-green ring-4 ring-duo-green/15' : 'border-gray-200 focus-within:border-duo-blue'} bg-white p-4 sm:p-5 space-y-4 cursor-text">
             <textarea
               id="code-input"
               rows="2"
@@ -8256,28 +8504,15 @@
               spellcheck="false"
               ${State.hasRun ? 'readonly' : ''}
               aria-label="พิมพ์โค้ดตามตัวอย่าง"
-              class="opacity-0 absolute inset-0 w-full h-full cursor-text resize-none"
+              class="opacity-0 absolute inset-0 w-full h-full cursor-text resize-none text-base"
             >${escapeHTML(State.typed)}</textarea>
 
-            <div class="rounded-2xl bg-[#F8FAFC] border border-gray-200/80 px-3 py-2.5">
+            <div id="follow-code-lines" class="rounded-2xl bg-[#F8FAFC] border border-gray-200/80 px-3 py-2.5">
               ${codeLinesHTML}
             </div>
 
             <div class="relative z-20 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-gray-100">
-              <div class="min-h-[28px] flex flex-wrap items-center gap-2">
-                ${State.errorMsg ? `
-                  <span class="px-2.5 py-1 rounded-xl bg-duo-redLight text-duo-redDark text-xs font-bold">${escapeHTML(State.errorMsg)}</span>
-                ` : !State.isReadyToRun && nextChar !== null ? `
-                  <button id="btn-l2-tap-char" type="button" class="duo-btn px-3 py-1 rounded-xl bg-duo-blueLight border border-duo-blue/40 text-duo-blueDark font-mono text-xs font-extrabold">
-                    👆 แตะพิมพ์: ${nextChar === '\n' ? 'Enter ↵' : nextChar === ' ' ? 'Space' : escapeHTML(nextChar)}
-                  </button>
-                ` : ''}
-                ${!State.hasRun && State.typed.length > 0 ? `
-                  <button id="btn-guided-backspace" type="button" class="duo-btn px-2.5 py-1 rounded-xl bg-gray-100 hover:bg-gray-200 border border-gray-200 text-duo-muted hover:text-duo-ink font-mono text-xs font-extrabold">
-                    ⌫ ลบ
-                  </button>
-                ` : ''}
-              </div>
+              <div id="follow-status-bar" class="min-h-[28px] flex flex-wrap items-center gap-2"></div>
 
               ${!State.hasRun ? `
                 <button
@@ -8306,88 +8541,27 @@
         </div>
       `;
 
-      const input = document.getElementById('code-input');
-      const surface = document.getElementById('l2-typing-surface');
-      const runBtn = document.getElementById('btn-run-code');
-      const tapBtn = document.getElementById('btn-l2-tap-char');
-      const bsBtn = document.getElementById('btn-guided-backspace');
       const nextBtn = document.getElementById('btn-l2-next');
-
       if (!State.hasRun) {
-        surface.addEventListener('click', (e) => {
-          if (!e.target.closest('button')) {
-            input.focus();
-            input.setSelectionRange(input.value.length, input.value.length);
+        setupLiveFollowSurface({
+          surfaceId: 'l2-typing-surface',
+          target,
+          centered: false,
+          showLineNumbers: true,
+          defaultMsg: step.owlText,
+          readyMsg: 'พิมพ์ครบทุกบรรทัดแล้ว! กดปุ่ม RUN เลย ✨',
+          onRun: () => {
+            const prog = evaluatePythonProgram(State.typed);
+            State.hasRun = true;
+            State.runOutput = prog.outputs.length ? prog.outputs : step.expectedOutput.map(d => ({ display: d, type: 'str' }));
+            State.runVars = { env: prog.env, varOrder: prog.varOrder };
+            State.errorMsg = '';
+            SoundEngine.playSuccess();
+            State.l2CompletedIds.add(step.id);
+            render();
           }
         });
       }
-
-      const handleVal = (rawVal) => {
-        const val = rawVal.replace(/\r\n/g, '\n');
-        if (val.length < State.typed.length) {
-          State.typed = target.startsWith(val) ? val : State.typed.slice(0, val.length);
-          State.isReadyToRun = false;
-          State.errorMsg = '';
-          State.wrongFlash = false;
-          render();
-          focusCodeInput();
-          return;
-        }
-        if (target.startsWith(val)) {
-          State.typed = val;
-          State.errorMsg = '';
-          State.wrongFlash = false;
-          if (val === target) {
-            State.isReadyToRun = true;
-            SoundEngine.playReadyGlow();
-          } else {
-            State.isReadyToRun = false;
-            SoundEngine.playKeyPop(val.length);
-          }
-          render();
-          focusCodeInput();
-          return;
-        }
-
-        const expected = target[State.typed.length];
-        const typedCh = val[State.typed.length] || '';
-        let hintMsg = `ตัวต่อไปต้อง${getNextKeyHint(expected)}`;
-        if (expected && isAsciiLetter(expected) && /[\u0E00-\u0E7F]/.test(typedCh)) {
-          hintMsg = `สลับคีย์บอร์ดเป็นภาษาอังกฤษ (ENG) แล้วพิมพ์ "${expected}" นะ!`;
-        } else if (expected && /[\u0E00-\u0E7F]/.test(expected) && isAsciiLetter(typedCh)) {
-          hintMsg = `สลับคีย์บอร์ดเป็นภาษาไทย (TH) เพื่อพิมพ์คำว่า "${expected}" นะ!`;
-        }
-        State.errorMsg = hintMsg;
-        State.wrongFlash = true;
-        SoundEngine.playError();
-        render();
-        focusCodeInput();
-      };
-
-      const doRun = () => {
-        if (!State.isReadyToRun) return;
-        const prog = evaluatePythonProgram(State.typed);
-        State.hasRun = true;
-        State.runOutput = prog.outputs.length ? prog.outputs : step.expectedOutput.map(d => ({ display: d, type: 'str' }));
-        State.runVars = { env: prog.env, varOrder: prog.varOrder };
-        State.errorMsg = '';
-        SoundEngine.playSuccess();
-        State.l2CompletedIds.add(step.id);
-        render();
-      };
-
-      if (!State.hasRun) {
-        input.addEventListener('input', () => handleVal(input.value));
-        input.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' && State.isReadyToRun) {
-            e.preventDefault();
-            doRun();
-          }
-        });
-      }
-      if (tapBtn && nextChar !== null) tapBtn.addEventListener('click', () => handleVal(State.typed + nextChar));
-      if (bsBtn) bsBtn.addEventListener('click', () => handleVal(State.typed.slice(0, -1)));
-      if (runBtn) runBtn.addEventListener('click', doRun);
       if (nextBtn) nextBtn.addEventListener('click', () => advanceLesson2(step.id));
       scheduleFitGuidedLines();
     }
@@ -8921,12 +9095,10 @@
       });
     }
 
-    /* Cast-2: Guided Follow Typing (Continuous Word Flow, Never Wraps) */
+    /* Cast-2: Guided Follow Typing (Zero Keyboard Drop on Mobile!) */
     function renderCastFollow(step) {
       const stage = document.getElementById('lesson-stage');
       const target = step.targetCode;
-      const typedLen = State.typed.length;
-      const nextChar = typedLen < target.length ? target[typedLen] : null;
       const codeLinesHTML = renderGuidedCodeLines(target, State.typed, {
         centered: true,
         showLineNumbers: false,
@@ -8934,18 +9106,18 @@
       });
 
       stage.innerHTML = `
-        <div class="max-w-lg mx-auto py-3 sm:py-6 space-y-5">
+        <div class="max-w-lg mx-auto py-3 sm:py-6 space-y-4">
           <div class="flex items-start gap-3 sm:gap-4">
-            ${renderOwlSVG(State.hasRun ? 'happy' : State.isReadyToRun ? 'glow' : State.wrongFlash ? 'oops' : 'idle')}
+            <div id="follow-owl">${renderOwlSVG(State.hasRun ? 'happy' : State.isReadyToRun ? 'glow' : State.wrongFlash ? 'oops' : 'idle')}</div>
             <div class="flex-1 min-w-0 bg-[#F9FAFB] border-2 border-gray-200 rounded-3xl px-4 py-3.5">
               <div class="text-[11px] font-extrabold text-duo-orangeDark mb-0.5">ลงมือทำพร้อมตัวอย่าง</div>
-              <p class="font-bold text-sm sm:text-base text-duo-ink leading-snug">
-                ${State.hasRun ? 'เยี่ยมมาก! แปลงชนิดข้อมูลและแสดงผลได้ถูกต้องเป๊ะเลย 🎉' : State.isReadyToRun ? 'พิมพ์ครบแล้ว! กดปุ่ม RUN ด้านล่างได้เลย (หรือกดลบแก้ไขได้) ✨' : escapeHTML(step.owlText)}
+              <p id="follow-msg" class="font-bold text-sm sm:text-base text-duo-ink leading-snug">
+                ${State.hasRun ? 'เยี่ยมมาก! แปลงชนิดข้อมูลและแสดงผลได้ถูกต้องเป๊ะเลย 🎉' : State.isReadyToRun ? 'พิมพ์ครบแล้ว! กดปุ่ม RUN ด้านล่างได้เลย ✨' : escapeHTML(step.owlText)}
               </p>
             </div>
           </div>
 
-          <div id="cast-typing-surface" class="relative rounded-3xl border-2 ${State.wrongFlash ? 'animate-shake border-duo-red' : State.isReadyToRun ? 'border-duo-green ring-4 ring-duo-green/15' : 'border-gray-200 focus-within:border-duo-blue'} bg-white p-4 sm:p-5 space-y-4 cursor-text">
+          <div id="cast-typing-surface" class="relative rounded-3xl border-2 ${State.wrongFlash ? 'border-duo-red' : State.isReadyToRun ? 'border-duo-green ring-4 ring-duo-green/15' : 'border-gray-200 focus-within:border-duo-blue'} bg-white p-4 sm:p-5 space-y-4 cursor-text">
             <input
               id="code-input"
               type="text"
@@ -8956,28 +9128,15 @@
               spellcheck="false"
               ${State.hasRun ? 'readonly' : ''}
               aria-label="พิมพ์ตามตัวอย่าง"
-              class="opacity-0 absolute inset-0 w-full h-full cursor-text"
+              class="opacity-0 absolute inset-0 w-full h-full cursor-text text-base"
             />
 
-            <div class="rounded-2xl bg-[#F8FAFC] border border-gray-200/80 px-3 py-2.5">
+            <div id="follow-code-lines" class="rounded-2xl bg-[#F8FAFC] border border-gray-200/80 px-3 py-2.5">
               ${codeLinesHTML}
             </div>
 
             <div class="relative z-20 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-gray-100">
-              <div class="min-h-[28px] flex flex-wrap items-center gap-2">
-                ${State.errorMsg ? `
-                  <span class="px-2.5 py-1 rounded-xl bg-duo-redLight text-duo-redDark text-xs font-bold">${escapeHTML(State.errorMsg)}</span>
-                ` : !State.isReadyToRun && nextChar !== null ? `
-                  <button id="btn-cast-tap-char" type="button" class="duo-btn px-3 py-1 rounded-xl bg-duo-blueLight border border-duo-blue/40 text-duo-blueDark font-mono text-xs font-extrabold">
-                    👆 แตะพิมพ์: ${nextChar === ' ' ? 'Space' : escapeHTML(nextChar)}
-                  </button>
-                ` : ''}
-                ${!State.hasRun && State.typed.length > 0 ? `
-                  <button id="btn-guided-backspace" type="button" class="duo-btn px-2.5 py-1 rounded-xl bg-gray-100 hover:bg-gray-200 border border-gray-200 text-duo-muted hover:text-duo-ink font-mono text-xs font-extrabold">
-                    ⌫ ลบ
-                  </button>
-                ` : ''}
-              </div>
+              <div id="follow-status-bar" class="min-h-[28px] flex flex-wrap items-center gap-2"></div>
 
               ${!State.hasRun ? `
                 <button
@@ -9005,84 +9164,25 @@
         </div>
       `;
 
-      const input = document.getElementById('code-input');
-      const surface = document.getElementById('cast-typing-surface');
-      const runBtn = document.getElementById('btn-run-code');
-      const tapBtn = document.getElementById('btn-cast-tap-char');
-      const bsBtn = document.getElementById('btn-guided-backspace');
       const nextBtn = document.getElementById('btn-cast-next');
-
       if (!State.hasRun) {
-        surface.addEventListener('click', (e) => {
-          if (!e.target.closest('button')) {
-            input.focus();
-            input.setSelectionRange(input.value.length, input.value.length);
+        setupLiveFollowSurface({
+          surfaceId: 'cast-typing-surface',
+          target,
+          centered: true,
+          showLineNumbers: false,
+          defaultMsg: step.owlText,
+          readyMsg: 'พิมพ์ครบแล้ว! กดปุ่ม RUN ด้านล่างได้เลย ✨',
+          onRun: () => {
+            State.hasRun = true;
+            State.runOutput = step.expectedOutput;
+            State.errorMsg = '';
+            SoundEngine.playSuccess();
+            State.castCompletedIds.add(step.id);
+            render();
           }
         });
       }
-
-      const handleVal = (val) => {
-        if (val.length < State.typed.length) {
-          State.typed = target.startsWith(val) ? val : State.typed.slice(0, val.length);
-          State.isReadyToRun = false;
-          State.errorMsg = '';
-          State.wrongFlash = false;
-          render();
-          focusCodeInput();
-          return;
-        }
-        if (target.startsWith(val)) {
-          State.typed = val;
-          State.errorMsg = '';
-          State.wrongFlash = false;
-          if (val === target) {
-            State.isReadyToRun = true;
-            SoundEngine.playReadyGlow();
-          } else {
-            State.isReadyToRun = false;
-            SoundEngine.playKeyPop(val.length);
-          }
-          render();
-          focusCodeInput();
-          return;
-        }
-        const expected = target[State.typed.length];
-        const typedCh = val[State.typed.length] || '';
-        let hintMsg = `ตัวต่อไปต้อง${getNextKeyHint(expected)}`;
-        if (expected && isAsciiLetter(expected) && /[\u0E00-\u0E7F]/.test(typedCh)) {
-          hintMsg = `สลับคีย์บอร์ดเป็นภาษาอังกฤษ (ENG) แล้วพิมพ์ "${expected}" นะ!`;
-        } else if (expected && /[\u0E00-\u0E7F]/.test(expected) && isAsciiLetter(typedCh)) {
-          hintMsg = `สลับคีย์บอร์ดเป็นภาษาไทย (TH) เพื่อพิมพ์คำว่า "${expected}" นะ!`;
-        }
-        State.errorMsg = hintMsg;
-        State.wrongFlash = true;
-        SoundEngine.playError();
-        render();
-        focusCodeInput();
-      };
-
-      const doRun = () => {
-        if (!State.isReadyToRun) return;
-        State.hasRun = true;
-        State.runOutput = step.expectedOutput;
-        State.errorMsg = '';
-        SoundEngine.playSuccess();
-        State.castCompletedIds.add(step.id);
-        render();
-      };
-
-      if (!State.hasRun) {
-        input.addEventListener('input', () => handleVal(input.value));
-        input.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' && State.isReadyToRun) {
-            e.preventDefault();
-            doRun();
-          }
-        });
-      }
-      if (tapBtn && nextChar !== null) tapBtn.addEventListener('click', () => handleVal(State.typed + nextChar));
-      if (bsBtn) bsBtn.addEventListener('click', () => handleVal(State.typed.slice(0, -1)));
-      if (runBtn) runBtn.addEventListener('click', doRun);
       if (nextBtn) nextBtn.addEventListener('click', () => advanceLessonCast(step.id));
       scheduleFitGuidedLines();
     }
@@ -9649,7 +9749,10 @@
       const form = document.getElementById('terminal-input-form');
       const termInput = document.getElementById('terminal-input');
       if (termInput) {
-        requestAnimationFrame(() => termInput.focus());
+        focusInputEl(termInput);
+        requestAnimationFrame(() => {
+          if (document.body.contains(termInput) && document.activeElement !== termInput) focusInputEl(termInput);
+        });
       }
       if (form && termInput) {
         form.addEventListener('submit', (e) => {
@@ -10087,12 +10190,10 @@
       });
     }
 
-    /* L3-4: Guided Multi-Line Follow Typing (Continuous Word Flow) With Real Interactive RUN Terminal */
+    /* L3-4: Guided Multi-Line Follow Typing With Real Interactive RUN Terminal (Zero Keyboard Drop on Mobile!) */
     function renderL3FollowProgram(step) {
       const stage = document.getElementById('lesson-stage');
       const target = step.targetCode;
-      const typedLen = State.typed.length;
-      const nextChar = typedLen < target.length ? target[typedLen] : null;
       const codeLinesHTML = renderGuidedCodeLines(target, State.typed, {
         centered: false,
         showLineNumbers: true,
@@ -10100,21 +10201,21 @@
       });
 
       stage.innerHTML = `
-        <div class="max-w-lg mx-auto py-3 sm:py-6 space-y-5">
+        <div class="max-w-lg mx-auto py-3 sm:py-6 space-y-4">
           <div class="flex items-start gap-3 sm:gap-4">
-            ${renderOwlSVG(State.hasRun ? 'happy' : State.runWaitingInput ? 'thinking' : State.isReadyToRun ? 'glow' : State.wrongFlash ? 'oops' : 'idle')}
+            <div id="follow-owl">${renderOwlSVG(State.hasRun ? 'happy' : State.runWaitingInput ? 'thinking' : State.isReadyToRun ? 'glow' : State.wrongFlash ? 'oops' : 'idle')}</div>
             <div class="flex-1 min-w-0 bg-[#F9FAFB] border-2 border-gray-200 rounded-3xl px-4 py-3.5">
               <div class="text-[11px] font-extrabold text-duo-purpleDark mb-0.5">ลงมือทำพร้อมตัวอย่าง</div>
-              <p class="font-bold text-sm sm:text-base text-duo-ink leading-snug">
+              <p id="follow-msg" class="font-bold text-sm sm:text-base text-duo-ink leading-snug">
                 ${State.hasRun ? 'เก่งมาก! เห็นไหมว่าคำตอบที่เราพิมพ์เข้าไปเก็บในตัวแปรแล้วแสดงผลออกมาเลย 🎉'
                   : State.runWaitingInput ? 'เยี่ยม! ทีนี้ลองพิมพ์คำตอบลงในช่องหน้าจอดำด้านล่างแล้วกด "ส่งค่า" เลย ⌨️'
-                  : State.isReadyToRun ? 'พิมพ์ครบแล้ว! กดปุ่ม RUN เพื่อลองตอบคำถามจริงได้เลย (หรือกดลบแก้ไขได้) ✨'
+                  : State.isReadyToRun ? 'พิมพ์ครบแล้ว! กดปุ่ม RUN เพื่อลองตอบคำถามจริงได้เลย ✨'
                   : escapeHTML(step.owlText)}
               </p>
             </div>
           </div>
 
-          <div id="l3-typing-surface" class="relative rounded-3xl border-2 ${State.wrongFlash ? 'animate-shake border-duo-red' : State.isReadyToRun ? 'border-duo-green ring-4 ring-duo-green/15' : 'border-gray-200 focus-within:border-duo-blue'} bg-white p-4 sm:p-5 space-y-4 cursor-text">
+          <div id="l3-typing-surface" class="relative rounded-3xl border-2 ${State.wrongFlash ? 'border-duo-red' : State.isReadyToRun ? 'border-duo-green ring-4 ring-duo-green/15' : 'border-gray-200 focus-within:border-duo-blue'} bg-white p-4 sm:p-5 space-y-4 cursor-text">
             <textarea
               id="code-input"
               rows="2"
@@ -10123,28 +10224,15 @@
               autocapitalize="off"
               spellcheck="false"
               ${State.runWaitingInput || State.hasRun ? 'readonly' : ''}
-              class="opacity-0 absolute inset-0 w-full h-full cursor-text resize-none"
+              class="opacity-0 absolute inset-0 w-full h-full cursor-text resize-none text-base"
             >${escapeHTML(State.typed)}</textarea>
 
-            <div class="rounded-2xl bg-[#F8FAFC] border border-gray-200/80 px-3 py-2.5">
+            <div id="follow-code-lines" class="rounded-2xl bg-[#F8FAFC] border border-gray-200/80 px-3 py-2.5">
               ${codeLinesHTML}
             </div>
 
             <div class="relative z-20 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-gray-100">
-              <div class="min-h-[28px] flex flex-wrap items-center gap-2">
-                ${State.errorMsg ? `
-                  <span class="px-2.5 py-1 rounded-xl bg-duo-redLight text-duo-redDark text-xs font-bold">${escapeHTML(State.errorMsg)}</span>
-                ` : !State.isReadyToRun && nextChar !== null ? `
-                  <button id="btn-l3-tap-char" type="button" class="duo-btn px-3 py-1 rounded-xl bg-duo-blueLight border border-duo-blue/40 text-duo-blueDark font-mono text-xs font-extrabold">
-                    👆 แตะพิมพ์: ${nextChar === '\n' ? 'Enter ↵' : nextChar === ' ' ? 'Space' : escapeHTML(nextChar)}
-                  </button>
-                ` : ''}
-                ${!State.hasRun && !State.runWaitingInput && State.typed.length > 0 ? `
-                  <button id="btn-guided-backspace" type="button" class="duo-btn px-2.5 py-1 rounded-xl bg-gray-100 hover:bg-gray-200 border border-gray-200 text-duo-muted hover:text-duo-ink font-mono text-xs font-extrabold">
-                    ⌫ ลบ
-                  </button>
-                ` : ''}
-              </div>
+              <div id="follow-status-bar" class="min-h-[28px] flex flex-wrap items-center gap-2"></div>
 
               ${!State.hasRun && !State.runWaitingInput ? `
                 <button
@@ -10174,13 +10262,7 @@
         </div>
       `;
 
-      const input = document.getElementById('code-input');
-      const surface = document.getElementById('l3-typing-surface');
-      const runBtn = document.getElementById('btn-run-code');
-      const tapBtn = document.getElementById('btn-l3-tap-char');
-      const bsBtn = document.getElementById('btn-guided-backspace');
       const nextBtn = document.getElementById('btn-l3-next');
-
       const stepInteractiveRun = () => {
         const prog = evaluatePythonProgram(State.typed, State.runInputValues);
         if (prog.waitingInput) {
@@ -10210,60 +10292,14 @@
       };
 
       if (!State.runWaitingInput && !State.hasRun) {
-        surface.addEventListener('click', (e) => {
-          if (!e.target.closest('button')) {
-            input.focus();
-            input.setSelectionRange(input.value.length, input.value.length);
-          }
-        });
-      }
-
-      const handleVal = (rawVal) => {
-        const val = rawVal.replace(/\r\n/g, '\n');
-        if (val.length < State.typed.length) {
-          State.typed = target.startsWith(val) ? val : State.typed.slice(0, val.length);
-          State.isReadyToRun = false;
-          State.errorMsg = '';
-          State.wrongFlash = false;
-          render();
-          focusCodeInput();
-          return;
-        }
-        if (target.startsWith(val)) {
-          State.typed = val;
-          State.errorMsg = '';
-          State.wrongFlash = false;
-          if (val === target) {
-            State.isReadyToRun = true;
-            SoundEngine.playReadyGlow();
-          } else {
-            State.isReadyToRun = false;
-            SoundEngine.playKeyPop(val.length);
-          }
-          render();
-          focusCodeInput();
-          return;
-        }
-        const expected = target[State.typed.length];
-        const typedCh = val[State.typed.length] || '';
-        let hintMsg = `ตัวต่อไปต้อง${getNextKeyHint(expected)}`;
-        if (expected && isAsciiLetter(expected) && /[\u0E00-\u0E7F]/.test(typedCh)) {
-          hintMsg = `สลับคีย์บอร์ดเป็นภาษาอังกฤษ (ENG) แล้วพิมพ์ "${expected}" นะ!`;
-        } else if (expected && /[\u0E00-\u0E7F]/.test(expected) && isAsciiLetter(typedCh)) {
-          hintMsg = `สลับคีย์บอร์ดเป็นภาษาไทย (TH) เพื่อพิมพ์คำว่า "${expected}" นะ!`;
-        }
-        State.errorMsg = hintMsg;
-        State.wrongFlash = true;
-        SoundEngine.playError();
-        render();
-        focusCodeInput();
-      };
-
-      if (input && !State.runWaitingInput && !State.hasRun) {
-        input.addEventListener('input', () => handleVal(input.value));
-        input.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' && State.isReadyToRun) {
-            e.preventDefault();
+        setupLiveFollowSurface({
+          surfaceId: 'l3-typing-surface',
+          target,
+          centered: false,
+          showLineNumbers: true,
+          defaultMsg: step.owlText,
+          readyMsg: 'พิมพ์ครบแล้ว! กดปุ่ม RUN เพื่อลองตอบคำถามจริงได้เลย ✨',
+          onRun: () => {
             State.runInputValues = [];
             State.runTrace = [];
             SoundEngine.playKeyPop(4);
@@ -10271,17 +10307,7 @@
           }
         });
       }
-      if (tapBtn && nextChar !== null) tapBtn.addEventListener('click', () => handleVal(State.typed + nextChar));
-      if (bsBtn) bsBtn.addEventListener('click', () => handleVal(State.typed.slice(0, -1)));
-      if (runBtn) {
-        runBtn.addEventListener('click', () => {
-          if (!State.isReadyToRun) return;
-          State.runInputValues = [];
-          State.runTrace = [];
-          SoundEngine.playKeyPop(4);
-          stepInteractiveRun();
-        });
-      }
+
       bindInteractiveTerminalForm((ans) => {
         State.runTrace.push({ prompt: State.runWaitingInput.prompt, answer: ans });
         State.runInputValues.push(ans);
@@ -10993,7 +11019,10 @@
                 ไปต่อ บทเรียนที่ 5: คำสั่งเงื่อนไข if / else ➜
               </button>
             ` : `
-              <button id="btn-go-sandbox" type="button" class="duo-btn ${allDone ? 'bg-white border-2 border-emerald-500 text-emerald-700' : 'btn-run-glow'} w-full py-3.5 px-6 rounded-2xl font-extrabold text-base">
+              <button id="btn-go-minigame" type="button" class="duo-btn ${allDone ? 'bg-white border-2 border-pink-400 text-pink-600' : 'btn-run-glow'} w-full py-3.5 px-6 rounded-2xl font-extrabold text-base">
+                🧋 เล่นมินิเกม: สร้างตู้กดน้ำชานมไข่มุก ➜
+              </button>
+              <button id="btn-go-sandbox" type="button" class="duo-btn w-full py-3 px-6 rounded-2xl border-2 border-emerald-400 bg-white text-emerald-700 font-extrabold text-sm">
                 ไปทดลองเขียนอิสระใน Playground 🧪
               </button>
             `}
@@ -11011,6 +11040,7 @@
       const goCast = document.getElementById('btn-go-cast');
       const goL3 = document.getElementById('btn-go-lesson3');
       const goL5 = document.getElementById('btn-go-lesson5');
+      const goMg = document.getElementById('btn-go-minigame');
       const goSb = document.getElementById('btn-go-sandbox');
 
       if (goCert) {
@@ -11028,6 +11058,7 @@
       if (goCast) goCast.addEventListener('click', () => openLesson('lesson_cast', { restart: true }));
       if (goL3) goL3.addEventListener('click', () => openLesson('lesson3', { restart: true }));
       if (goL5) goL5.addEventListener('click', () => openLesson('lesson5', { restart: true }));
+      if (goMg) goMg.addEventListener('click', () => openMinigame({ restart: false }));
       if (goSb) {
         goSb.addEventListener('click', () => {
           State.view = 'sandbox';
@@ -11821,10 +11852,1150 @@
       });
     }
 
+    /* =========================================================================
+       11. MINI-GAME: BUBBLE TEA & SMOOTHIE VENDING MACHINE (IF / ELIF / ELSE)
+       ========================================================================= */
+
+    /* Smart Keyword-to-Kawaii Drink SVG Generator */
+    function getCuteDrinkTheme(rawName = '') {
+      const n = String(rawName || '').toLowerCase();
+      if (/น้ำเปล่า|water|น้ำแร่|โซดา|soda|น้ำแข็ง/.test(n)) {
+        return { top: '#E0F2FE', body: '#7DD3FC', deep: '#0284C7', straw: '#38BDF8', garnish: 'ice', label: 'น้ำเปล่า' };
+      }
+      if (/ชาเขียว|มัทฉะ|matcha|green/.test(n)) {
+        return { top: '#DCFCE7', body: '#4ADE80', deep: '#15803D', straw: '#22C55E', garnish: 'boba', label: 'ชาเขียว' };
+      }
+      if (/กาแฟ|coffee|ลาเต้|เอสเปรสโซ|มอคค่า|อเมริกาโน|คาปู/.test(n)) {
+        return { top: '#FEF3C7', body: '#B45309', deep: '#78350F', straw: '#D97706', garnish: 'cream', label: 'กาแฟ' };
+      }
+      if (/ชานม|ไข่มุก|boba|bubble|ชาไทย|ชาเย็น|milk\s*tea/.test(n)) {
+        return { top: '#FFEDD5', body: '#FDBA74', deep: '#C2410C', straw: '#FB923C', garnish: 'boba', label: 'ชานมไข่มุก' };
+      }
+      if (/โกโก้|ช็อก|cocoa|choco|โอวัลติน|ไมโล/.test(n)) {
+        return { top: '#F5E6D3', body: '#92400E', deep: '#451A03', straw: '#B45309', garnish: 'cream', label: 'โกโก้' };
+      }
+      if (/สตรอ|สตอ|เบอร์รี|นมชมพู|ชมพู|straw|berry|pink|ลิ้นจี่/.test(n)) {
+        return { top: '#FFE4E6', body: '#FB7185', deep: '#E11D48', straw: '#F43F5E', garnish: 'fruit', label: 'สตรอว์เบอร์รี' };
+      }
+      if (/มะม่วง|ส้ม|มะนาว|เสาวรส|กล้วย|สับปะรด|mango|orange|lemon|banana/.test(n)) {
+        return { top: '#FEF9C3', body: '#FACC15', deep: '#CA8A04', straw: '#F59E0B', garnish: 'fruit', label: 'มะม่วง' };
+      }
+      if (/แตงโม|แดง|แอปเปิล|เชอร์รี|watermelon|apple|cherry/.test(n)) {
+        return { top: '#FECDD3', body: '#F43F5E', deep: '#BE123C', straw: '#10B981', garnish: 'seeds', label: 'แตงโม' };
+      }
+      if (/บลู|องุ่น|เผือก|อัญชัน|taro|grape|blue/.test(n)) {
+        return { top: '#F3E8FF', body: '#C084FC', deep: '#7E22CE', straw: '#A855F7', garnish: 'boba', label: 'เผือก/เบอร์รี' };
+      }
+      if (/กีวี|เมลอน|มิ้น|mint|kiwi|melon/.test(n)) {
+        return { top: '#D1FAE5', body: '#34D399', deep: '#047857', straw: '#10B981', garnish: 'fruit', label: 'เมลอน/กีวี' };
+      }
+      if (/นมสด|นม|มะพร้าว|milk|coco|วานิลลา/.test(n)) {
+        return { top: '#FFFFFF', body: '#F1F5F9', deep: '#64748B', straw: '#60A5FA', garnish: 'cream', label: 'นมสด' };
+      }
+      // Deterministic pastel smoothie fallback for any custom drink
+      const fallbacks = [
+        { top: '#FCE7F3', body: '#F472B6', deep: '#BE185D', straw: '#EC4899', garnish: 'boba' },
+        { top: '#E0F2FE', body: '#38BDF8', deep: '#0369A1', straw: '#0EA5E9', garnish: 'ice' },
+        { top: '#FEF3C7', body: '#FBBF24', deep: '#B45309', straw: '#F59E0B', garnish: 'fruit' },
+        { top: '#EDE9FE', body: '#A78BFA', deep: '#6D28D9', straw: '#8B5CF6', garnish: 'boba' },
+        { top: '#D1FAE5', body: '#34D399', deep: '#047857', straw: '#10B981', garnish: 'fruit' }
+      ];
+      let h = 0;
+      for (let i = 0; i < n.length; i++) h = (h * 31 + n.charCodeAt(i)) % fallbacks.length;
+      return fallbacks[Math.abs(h) % fallbacks.length];
+    }
+
+    function getCuteDrinkSVG(name = '', sizeCls = 'w-10 h-10 sm:w-12 sm:h-12') {
+      const t = getCuteDrinkTheme(name);
+      let garnishHTML = '';
+      if (t.garnish === 'boba') {
+        garnishHTML = `
+          <circle cx="30" cy="70" r="3.6" fill="#3B1D0E"/>
+          <circle cx="40" cy="72" r="3.8" fill="#3B1D0E"/>
+          <circle cx="50" cy="70" r="3.6" fill="#3B1D0E"/>
+          <circle cx="35" cy="64" r="3.2" fill="#4A2511"/>
+          <circle cx="45" cy="64" r="3.2" fill="#4A2511"/>
+        `;
+      } else if (t.garnish === 'ice') {
+        garnishHTML = `
+          <rect x="26" y="42" width="10" height="10" rx="2.5" fill="#FFFFFF" opacity="0.55" transform="rotate(-10 31 47)"/>
+          <rect x="44" y="45" width="9" height="9" rx="2.5" fill="#FFFFFF" opacity="0.5" transform="rotate(12 48 49)"/>
+          <circle cx="35" cy="68" r="2.2" fill="#FFFFFF" opacity="0.7"/>
+          <circle cx="47" cy="64" r="1.8" fill="#FFFFFF" opacity="0.7"/>
+        `;
+      } else if (t.garnish === 'seeds') {
+        garnishHTML = `
+          <ellipse cx="30" cy="66" rx="1.6" ry="2.6" fill="#1F2937"/>
+          <ellipse cx="40" cy="70" rx="1.6" ry="2.6" fill="#1F2937"/>
+          <ellipse cx="50" cy="65" rx="1.6" ry="2.6" fill="#1F2937"/>
+        `;
+      } else if (t.garnish === 'cream') {
+        garnishHTML = `
+          <path d="M24 36 Q32 24 40 29 Q48 22 56 36 Z" fill="#FFFFFF" opacity="0.92"/>
+        `;
+      } else {
+        garnishHTML = `
+          <circle cx="51" cy="31" r="7" fill="${t.deep}" opacity="0.9"/>
+          <circle cx="51" cy="31" r="4.2" fill="${t.top}"/>
+        `;
+      }
+
+      return `
+        <svg viewBox="0 0 80 86" class="${sizeCls} shrink-0 drop-shadow-xs" aria-hidden="true">
+          <!-- Cute Straw -->
+          <rect x="43" y="4" width="7" height="28" rx="3.5" fill="${t.straw}" transform="rotate(10 46 18)"/>
+          <!-- Dome Lid -->
+          <path d="M20 32 C20 18 60 18 60 32 Z" fill="${t.top}" stroke="${t.deep}" stroke-width="2.2" opacity="0.9"/>
+          <!-- Cup Body -->
+          <path d="M20 33 L60 33 L54 76 C53.5 79 51 81 48 81 L32 81 C29 81 26.5 79 26 76 Z" fill="${t.body}" stroke="${t.deep}" stroke-width="2.4" stroke-linejoin="round"/>
+          <!-- Top Rim -->
+          <rect x="16" y="30" width="48" height="6" rx="3" fill="#FFFFFF" stroke="${t.deep}" stroke-width="2"/>
+          <!-- Liquid Highlight -->
+          <path d="M26 41 L29 72" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" opacity="0.45"/>
+          <!-- Toppings / Ice / Boba -->
+          ${garnishHTML}
+          <!-- Kawaii Face -->
+          <circle cx="33" cy="53" r="2.5" fill="#1E293B"/>
+          <circle cx="47" cy="53" r="2.5" fill="#1E293B"/>
+          <circle cx="29" cy="56" r="2.2" fill="#FB7185" opacity="0.55"/>
+          <circle cx="51" cy="56" r="2.2" fill="#FB7185" opacity="0.55"/>
+          <path d="M37 56 Q40 59.5 43 56" stroke="#1E293B" stroke-width="2" stroke-linecap="round" fill="none"/>
+        </svg>
+      `;
+    }
+
+    /* Real-Time Smart Parser for Vending Machine Python Code (Tolerant of Half-Typed Lines) */
+    function parseVendingCode(rawCode) {
+      const lines = (rawCode || '').replace(/\r\n/g, '\n').split('\n');
+      let title = '';
+      const drinks = [];
+      const rawPrints = [];
+      let menuInput = null;
+      let orderInput = null;
+      const branches = [];
+      let currentBranch = null;
+      let hasPriceInit = false;
+      let hasDrinkNameInit = false;
+      let hasTotalPrint = false;
+
+      const extractQuoted = (str) => {
+        const m = str.match(/["']([^"']*)["']/);
+        return m ? m[1] : null;
+      };
+
+      for (let i = 0; i < lines.length; i++) {
+        const raw = lines[i];
+        const trimmed = raw.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const indent = raw.replace(/^\t+/, m => '    '.repeat(m.length)).match(/^ */)[0].length;
+
+        // Detect print(...) lines
+        const pm = trimmed.match(/^print\s*\((.*)\)\s*$/);
+        if (pm) {
+          const inner = pm[1].trim();
+          if (/\*/.test(inner) && !/^["'][^"']*["']$/.test(inner)) {
+            hasTotalPrint = true;
+          }
+          const qOnly = inner.match(/^["']([^"']*)["']$/);
+          if (qOnly) {
+            const txt = qOnly[1].trim();
+            if (!txt) continue;
+            // Pure decorative separator line like "========="
+            if (/^[=\-*~_•\s]+$/.test(txt)) continue;
+
+            // Menu item line: "1. น้ำเปล่า - 10 บาท" or "2) ชาเขียว 20" etc.
+            const itemMatch = txt.match(/^(\d+)\s*[.):]\s*(.+)$/);
+            if (itemMatch) {
+              const num = itemMatch[1];
+              const rest = itemMatch[2].trim();
+              let name = rest;
+              let price = null;
+              const priceMatch = rest.match(/^(.*?)\s*[-–—:฿]?\s*(\d+(?:\.\d+)?)\s*(?:บาท|฿|baht)?\s*$/i);
+              if (priceMatch && priceMatch[1].trim()) {
+                name = priceMatch[1].replace(/[-–—:]\s*$/, '').trim();
+                price = Number(priceMatch[2]);
+              }
+              drinks.push({ num, name: name || `เมนู ${num}`, price, raw: txt });
+              continue;
+            }
+
+            // Title banner line
+            if (!title && (/[=\-*~]/.test(txt) || /ตู้|ร้าน|เมนู|ชา|น้ำ|ปั่น|tea|boba|shop|drink/i.test(txt))) {
+              title = txt.replace(/^[=\-*~\s]+|[=\-*~\s]+$/g, '').trim();
+              continue;
+            }
+
+            if (indent > 0 && currentBranch && currentBranch.kind === 'else') {
+              currentBranch.elseMsg = txt;
+            } else {
+              rawPrints.push(txt);
+            }
+          } else if (indent > 0 && currentBranch && currentBranch.kind === 'else') {
+            currentBranch.elseMsg = extractQuoted(inner) || 'ไม่มีเมนูนี้';
+          }
+          continue;
+        }
+
+        // Detect int(input(...))
+        const intInp = trimmed.match(/^([A-Za-z_]\w*)\s*=\s*(?:int|float)\s*\(\s*input\s*\(([^)]*)\)\s*\)/);
+        if (intInp) {
+          orderInput = {
+            varName: intInp[1],
+            prompt: extractQuoted(intInp[2]) || 'จำนวนแก้ว:',
+            isInt: true
+          };
+          continue;
+        }
+
+        // Detect input(...)
+        const strInp = trimmed.match(/^([A-Za-z_]\w*)\s*=\s*input\s*\(([^)]*)\)/);
+        if (strInp) {
+          menuInput = {
+            varName: strInp[1],
+            prompt: extractQuoted(strInp[2]) || 'เลือกเมนู:'
+          };
+          continue;
+        }
+
+        // Detect if / elif / else headers
+        if (indent === 0) {
+          const ifM = trimmed.match(/^if\s+(.+):\s*$/);
+          if (ifM) {
+            const cond = ifM[1].trim();
+            const valM = cond.match(/==\s*["']?([^"'\s]+)["']?/);
+            currentBranch = { kind: 'if', cond, matchVal: valM ? valM[1] : cond, drinkName: '', price: null, elseMsg: '' };
+            branches.push(currentBranch);
+            continue;
+          }
+          const elifM = trimmed.match(/^elif\s+(.+):\s*$/);
+          if (elifM) {
+            const cond = elifM[1].trim();
+            const valM = cond.match(/==\s*["']?([^"'\s]+)["']?/);
+            currentBranch = { kind: 'elif', cond, matchVal: valM ? valM[1] : cond, drinkName: '', price: null, elseMsg: '' };
+            branches.push(currentBranch);
+            continue;
+          }
+          if (/^else\s*:\s*$/.test(trimmed)) {
+            currentBranch = { kind: 'else', cond: 'else', matchVal: 'else', drinkName: '', price: null, elseMsg: '' };
+            branches.push(currentBranch);
+            continue;
+          }
+          currentBranch = null;
+        }
+
+        // Detect variable assignments (top-level or inside branch)
+        const asg = trimmed.match(/^([A-Za-z_]\w*)\s*=\s*(.+)$/);
+        if (asg) {
+          const vn = asg[1];
+          const vr = asg[2].trim();
+          const numVal = /^\d+(?:\.\d+)?$/.test(vr) ? Number(vr) : null;
+          const strVal = extractQuoted(vr);
+          if (indent === 0) {
+            if (numVal !== null) hasPriceInit = true;
+            if (strVal !== null) hasDrinkNameInit = true;
+          } else if (currentBranch) {
+            if (numVal !== null) currentBranch.price = numVal;
+            if (strVal !== null && strVal.length > 0) currentBranch.drinkName = strVal;
+          }
+        }
+      }
+
+      return {
+        title,
+        drinks,
+        rawPrints,
+        menuInput,
+        orderInput,
+        branches,
+        hasPriceInit,
+        hasDrinkNameInit,
+        hasTotalPrint
+      };
+    }
+
+    /* Render Cute Bubble Tea / Smoothie Vending Machine Shell */
+    function renderVendingMachineHTML(parsed, opts = {}) {
+      const {
+        theme = 'boba',          // 'boba' | 'smoothie'
+        stageMode = 'menu',      // 'intro' | 'menu' | 'input' | 'logic' | 'smoothie'
+        selectedNum = '',
+        interactiveTest = false,
+        testMenuVal = '1',
+        testOrderVal = '1',
+        testResult = null,
+        showBrain = false,
+        animateKeypad = false
+      } = opts;
+
+      const isSmoothie = theme === 'smoothie';
+      const shellBg = isSmoothie
+        ? 'bg-gradient-to-b from-emerald-50 via-amber-50/40 to-white border-emerald-300'
+        : 'bg-gradient-to-b from-pink-50 via-rose-50/40 to-white border-pink-300';
+      const awningCls = isSmoothie ? 'vm-awning-smoothie border-emerald-300' : 'vm-awning-boba border-pink-300';
+      const defaultTitle = isSmoothie ? 'ร้านน้ำปั่นสุดคิ้วท์' : 'ตู้กดน้ำอัจฉริยะ';
+      const ledText = parsed.title || (stageMode === 'menu' || stageMode === 'smoothie' ? 'รอพิมพ์หัวข้อตู้...' : defaultTitle);
+      const hasTitle = Boolean(parsed.title);
+
+      const drinks = parsed.drinks || [];
+      const gridCols = drinks.length <= 2 ? 'grid-cols-2' : drinks.length === 4 ? 'grid-cols-2' : 'grid-cols-3';
+
+      const menuTileHTML = drinks.length > 0
+        ? `
+          <div class="grid ${gridCols} gap-1.5 sm:gap-2">
+            ${drinks.slice(0, 6).map(d => {
+              const isSel = String(selectedNum) === String(d.num);
+              return `
+                <div class="rounded-xl p-1.5 sm:p-2 text-center border transition-all duration-300 ${
+                  isSel
+                    ? 'bg-amber-400/20 border-amber-300 ring-2 ring-amber-300/60 scale-[1.03]'
+                    : 'bg-slate-800/80 border-slate-700/90'
+                }">
+                  <div class="flex items-center justify-between px-0.5">
+                    <span class="w-4 h-4 rounded-md ${isSel ? 'bg-amber-400 text-slate-900' : 'bg-pink-400/30 text-pink-200'} font-mono text-[10px] font-black flex items-center justify-center">${escapeHTML(d.num)}</span>
+                    ${d.price !== null ? `<span class="font-mono text-[10px] font-extrabold text-amber-300">${d.price}฿</span>` : '<span class="font-mono text-[9px] text-slate-500">...฿</span>'}
+                  </div>
+                  <div class="flex justify-center my-0.5 vm-bob">
+                    ${getCuteDrinkSVG(d.name, 'w-9 h-9 sm:w-11 sm:h-11')}
+                  </div>
+                  <div class="text-[10px] sm:text-xs font-extrabold text-white truncate leading-tight">${escapeHTML(d.name)}</div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `
+        : `
+          <div class="py-5 px-2 text-center space-y-1.5">
+            <div class="text-2xl opacity-80">${isSmoothie ? '🍓🥭🍉' : '🧋✨'}</div>
+            <div class="font-mono text-[11px] font-bold text-slate-400">
+              ${parsed.rawPrints && parsed.rawPrints.length ? escapeHTML(parsed.rawPrints[0]) : 'พิมพ์ print("1. น้ำเปล่า - 10 บาท") เพื่อขึ้นจอ'}
+            </div>
+          </div>
+        `;
+
+      const hasAnyInput = Boolean(parsed.menuInput || parsed.orderInput);
+      const showKeypadArea = stageMode !== 'menu' || hasAnyInput;
+      const keypadNums = drinks.length > 0 ? drinks.slice(0, 4).map(d => d.num) : ['1', '2', '3'];
+
+      let keypadHTML = '';
+      if (showKeypadArea) {
+        if (!hasAnyInput && !interactiveTest) {
+          keypadHTML = `
+            <div class="rounded-2xl border-2 border-dashed ${isSmoothie ? 'border-emerald-200 bg-white/70' : 'border-pink-200 bg-white/70'} px-3 py-2.5 text-center text-[11px] font-bold text-duo-muted">
+              🔧 ช่องกดปุ่ม — พิมพ์ <span class="font-mono text-duo-purpleDark">input()</span> เพื่อประกอบเครื่อง
+            </div>
+          `;
+        } else if (interactiveTest) {
+          keypadHTML = `
+            <div class="${animateKeypad ? 'vm-snap-in ' : ''}rounded-2xl border-2 ${isSmoothie ? 'border-emerald-400 bg-emerald-50/70' : 'border-pink-400 bg-pink-50/70'} p-2.5 sm:p-3 space-y-2.5">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <span class="text-[11px] font-extrabold ${isSmoothie ? 'text-emerald-800' : 'text-pink-800'}">
+                  ⌨️ ${escapeHTML((parsed.menuInput && parsed.menuInput.prompt) || 'เลือกหมายเลขเมนู:')}
+                </span>
+                <div class="flex items-center gap-1 flex-wrap">
+                  ${keypadNums.map(n => `
+                    <button type="button" data-mg-pick="${escapeHTML(n)}" class="mg-keypad-btn duo-btn w-7 h-7 rounded-lg font-mono text-xs font-black border-2 transition ${
+                      String(testMenuVal) === String(n) ? 'bg-duo-ink text-white border-duo-ink scale-105' : 'bg-white text-duo-ink border-gray-200'
+                    }">${escapeHTML(n)}</button>
+                  `).join('')}
+                  <button type="button" data-mg-pick="9" title="ลองกดเลขที่ไม่มีเพื่อทดสอบ else" class="mg-keypad-btn duo-btn px-1.5 h-7 rounded-lg font-mono text-[10px] font-black border-2 transition ${
+                    String(testMenuVal) === '9' ? 'bg-duo-red text-white border-duo-redDark' : 'bg-white text-duo-muted border-gray-200'
+                  }">9?</button>
+                </div>
+              </div>
+
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <span class="text-[11px] font-extrabold ${isSmoothie ? 'text-emerald-800' : 'text-pink-800'}">
+                  🥤 ${escapeHTML((parsed.orderInput && parsed.orderInput.prompt) || 'จำนวนแก้ว:')}
+                </span>
+                <div class="flex items-center gap-1.5">
+                  <button type="button" id="btn-mg-qty-minus" class="duo-btn w-7 h-7 rounded-lg bg-white border-2 border-gray-200 font-black text-sm text-duo-ink">−</button>
+                  <span id="mg-qty-disp" class="w-7 text-center font-mono text-sm font-black text-duo-ink">${escapeHTML(testOrderVal)}</span>
+                  <button type="button" id="btn-mg-qty-plus" class="duo-btn w-7 h-7 rounded-lg bg-white border-2 border-gray-200 font-black text-sm text-duo-ink">+</button>
+                  <button type="button" id="btn-mg-dispense" class="duo-btn btn-run-glow px-3.5 py-1.5 rounded-xl font-extrabold text-xs">
+                    กดรับน้ำ! 🧋
+                  </button>
+                </div>
+              </div>
+            </div>
+          `;
+        } else {
+          keypadHTML = `
+            <div class="${animateKeypad ? 'vm-snap-in ' : ''}rounded-2xl border-2 ${isSmoothie ? 'border-emerald-300 bg-white' : 'border-pink-300 bg-white'} p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div class="rounded-xl px-2.5 py-1.5 border ${parsed.menuInput ? 'border-duo-purple/50 bg-duo-purpleLight/25' : 'border-dashed border-gray-200 bg-gray-50'} flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="text-[9px] font-extrabold text-duo-purpleDark uppercase">ปุ่มเลือกเมนู</div>
+                  <div class="text-[11px] font-bold text-duo-ink truncate">${parsed.menuInput ? escapeHTML(parsed.menuInput.prompt) : 'รอ input(...)'}</div>
+                </div>
+                ${parsed.menuInput ? `
+                  <div class="flex gap-1 shrink-0">
+                    ${keypadNums.slice(0, 3).map(n => `<span class="w-5 h-5 rounded-md bg-duo-purple text-white font-mono text-[10px] font-black flex items-center justify-center">${escapeHTML(n)}</span>`).join('')}
+                  </div>
+                ` : '<span class="text-xs text-gray-300">🔒</span>'}
+              </div>
+
+              <div class="rounded-xl px-2.5 py-1.5 border ${parsed.orderInput ? 'border-duo-blue/50 bg-duo-blueLight/25' : 'border-dashed border-gray-200 bg-gray-50'} flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="text-[9px] font-extrabold text-duo-blueDark uppercase">ช่องจำนวนแก้ว</div>
+                  <div class="text-[11px] font-bold text-duo-ink truncate">${parsed.orderInput ? escapeHTML(parsed.orderInput.prompt) : 'รอ int(input(...))'}</div>
+                </div>
+                ${parsed.orderInput
+                  ? '<span class="shrink-0 px-2 py-0.5 rounded-md bg-duo-blue text-white font-mono text-[10px] font-black">1 2 3</span>'
+                  : '<span class="text-xs text-gray-300">🔒</span>'}
+              </div>
+            </div>
+          `;
+        }
+      }
+
+      // Logic Brain Strip (if / elif / else)
+      let brainHTML = '';
+      if (showBrain) {
+        const brs = parsed.branches || [];
+        brainHTML = `
+          <div class="rounded-xl bg-slate-900/95 px-2.5 py-2 flex items-center gap-1.5 flex-wrap">
+            <span class="text-[10px] font-extrabold text-slate-400 shrink-0">🧠 ระบบในเครื่อง:</span>
+            ${brs.length > 0 ? brs.map(b => {
+              const tag = b.kind === 'else'
+                ? `else ➜ ${b.elseMsg ? '⚠️' : '...'}`
+                : `${b.kind} "${b.matchVal}"➜${b.price !== null ? b.price + '฿' : '...'}`;
+              const clr = b.kind === 'if'
+                ? 'bg-emerald-500/25 text-emerald-300 border-emerald-400/40'
+                : b.kind === 'elif'
+                  ? 'bg-purple-500/25 text-purple-200 border-purple-400/40'
+                  : 'bg-sky-500/25 text-sky-200 border-sky-400/40';
+              return `<span class="font-mono text-[10px] font-extrabold px-1.5 py-0.5 rounded-md border ${clr}">${escapeHTML(tag)}</span>`;
+            }).join('') : '<span class="text-[10px] font-bold text-slate-500">รอคำสั่ง if / elif / else...</span>'}
+          </div>
+        `;
+      }
+
+      // Dispense Hatch (Cup Output + Receipt)
+      let hatchHTML = '';
+      if (testResult) {
+        if (!testResult.ok) {
+          hatchHTML = `
+            <div class="rounded-2xl bg-[#1E293B] border-2 border-duo-red/60 p-3 text-center text-xs font-bold text-rose-300 anim-pop-fast">
+              ⚠️ ${escapeHTML(testResult.error || 'โค้ดยังมีจุดต้องแก้ ลองตรวจดูนะ!')}
+            </div>
+          `;
+        } else if (testResult.isElse) {
+          hatchHTML = `
+            <div class="rounded-2xl bg-[#1E293B] border-2 border-amber-400/60 p-3 flex items-center gap-3 anim-pop-fast">
+              <span class="text-2xl shrink-0">😅</span>
+              <div class="min-w-0 text-left font-mono text-xs text-amber-200 space-y-0.5">
+                ${testResult.receiptLines.map(l => `<div class="truncate">› ${escapeHTML(l)}</div>`).join('')}
+              </div>
+            </div>
+          `;
+        } else {
+          hatchHTML = `
+            <div class="rounded-2xl bg-[#1E293B] border-2 border-duo-green p-3 flex items-center gap-3">
+              <div class="relative shrink-0 vm-cup-drop bg-slate-800/90 rounded-2xl p-1.5 border border-duo-green/40">
+                ${getCuteDrinkSVG(testResult.drinkName, 'w-11 h-11 sm:w-12 sm:h-12')}
+                ${testResult.order > 1 ? `<span class="absolute -top-1.5 -right-1.5 px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-900 font-mono text-[10px] font-black">×${testResult.order}</span>` : ''}
+              </div>
+              <div class="flex-1 min-w-0 text-left font-mono text-[11px] sm:text-xs space-y-0.5">
+                <div class="text-[10px] font-sans font-extrabold text-amber-300">✨ รับเครื่องดื่มได้เลย!</div>
+                ${testResult.receiptLines.map(l => `<div class="text-duo-green font-extrabold break-words">› ${escapeHTML(l)}</div>`).join('')}
+              </div>
+            </div>
+          `;
+        }
+      } else {
+        hatchHTML = `
+          <div class="rounded-xl bg-slate-800/90 border border-slate-700 py-1.5 px-3 flex items-center justify-between text-[10px] font-mono font-bold text-slate-400">
+            <span>ช่องรับแก้ว</span>
+            <span class="px-2 py-0.5 rounded bg-slate-700/80 text-slate-300">PUSH</span>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="rounded-3xl border-2 ${shellBg} overflow-hidden shadow-sm">
+          <!-- Cute Striped Awning Roof -->
+          <div class="${awningCls} h-5 border-b-2 relative flex items-center justify-center">
+            <span class="px-2.5 py-0.5 rounded-full bg-white/95 border ${isSmoothie ? 'border-emerald-300 text-emerald-700' : 'border-pink-300 text-pink-600'} text-[10px] font-black shadow-2xs">
+              ${isSmoothie ? '🍓 SMOOTHIE BAR' : '🧋 BOBA MACHINE'}
+            </span>
+          </div>
+
+          <div class="vm-shell-pad p-3 sm:p-3.5 space-y-2.5">
+            <!-- Smart LED Display Screen -->
+            <div class="vm-screen-glass rounded-2xl p-2.5 sm:p-3 space-y-2 border-2 border-slate-700">
+              <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-700/80">
+                <span class="w-2 h-2 rounded-full ${hasTitle ? 'bg-duo-green demo-live-dot' : 'bg-slate-600'} shrink-0"></span>
+                <div class="flex-1 min-w-0 text-center font-mono text-xs sm:text-sm font-black truncate ${hasTitle ? 'text-amber-300 vm-led-text' : 'text-slate-500'}">
+                  ${escapeHTML(ledText)}
+                </div>
+                <span class="text-[10px] font-mono font-bold text-slate-500 shrink-0">${drinks.length > 0 ? `${drinks.length} เมนู` : 'LED'}</span>
+              </div>
+              ${menuTileHTML}
+            </div>
+
+            ${keypadHTML}
+            ${brainHTML}
+            ${hatchHTML}
+          </div>
+        </div>
+      `;
+    }
+
+    /* Mini-Game Helper Chunks & Reference Code */
+    const MG_SAMPLE_FULL = [
+      'print("=== ตู้กดน้ำอัจฉริยะ ===")',
+      'print("1. น้ำเปล่า - 10 บาท")',
+      'print("2. ชาเขียว - 20 บาท")',
+      'print("3. กาแฟ   - 25 บาท")',
+      'print("=======================")',
+      'menu = input("กรุณาเลือกหมายเลขเมนู (1-3): ")',
+      'order = int(input("จำนวนแก้วที่ต้องการ: "))',
+      'price = 0',
+      'drink_name = ""',
+      'if menu == "1":',
+      '    drink_name = "น้ำเปล่า"',
+      '    price = 10',
+      'elif menu == "2":',
+      '    drink_name = "ชาเขียว"',
+      '    price = 20',
+      'elif menu == "3":',
+      '    drink_name = "กาแฟ"',
+      '    price = 25',
+      'else:',
+      '    print("ขออภัย ไม่มีเมนูที่คุณเลือก")',
+      'print("เครื่องดื่ม", drink_name, "ราคา", price, "บาท", "จำนวน", order)',
+      'print("ทั้งหมด:", price * order, "บาท")'
+    ].join('\n');
+
+    function getMgCombinedBobaCode() {
+      const s1 = (State.mgCodes.s1 || '').trim() || [
+        'print("=== ตู้กดน้ำอัจฉริยะ ===")',
+        'print("1. น้ำเปล่า - 10 บาท")',
+        'print("2. ชาเขียว - 20 บาท")',
+        'print("3. กาแฟ - 25 บาท")'
+      ].join('\n');
+      const s2 = (State.mgCodes.s2 || '').trim() || [
+        'menu = input("กรุณาเลือกหมายเลขเมนู (1-3): ")',
+        'order = int(input("จำนวนแก้วที่ต้องการ: "))'
+      ].join('\n');
+      const s3 = (State.mgCodes.s3 || '').trim();
+      return [s1, s2, s3].filter(Boolean).join('\n');
+    }
+
+    function runVendingMachineTest(fullCode, menuVal, orderVal) {
+      const prog = evaluatePythonProgram(fullCode, [String(menuVal), String(orderVal)]);
+      if (!prog.ok) {
+        return {
+          ok: false,
+          error: prog.firstError ? prog.firstError.error : 'โค้ดยังมีจุดผิดพลาด ลองตรวจดูอีกทีนะ!'
+        };
+      }
+      const parsed = parseVendingCode(fullCode);
+      const menuLineCount = (prog.outputs || []).filter(o =>
+        /^[=\-*~_•\s]+$/.test(o.display.trim()) ||
+        /^\d+\s*[.):]/.test(o.display.trim()) ||
+        (parsed.title && o.display.includes(parsed.title))
+      ).length;
+      const receiptOutputs = (prog.outputs || []).slice(menuLineCount);
+      const receiptLines = (receiptOutputs.length ? receiptOutputs : prog.outputs).map(o => o.display);
+
+      // Find drink_name & price in env (support flexible variable names)
+      let drinkName = '';
+      let price = 0;
+      let order = Number(orderVal) || 1;
+      for (const k of (prog.varOrder || [])) {
+        const v = prog.env[k];
+        if (!v) continue;
+        if (k === 'drink_name' || k === 'drink' || (v.type === 'str' && k !== (parsed.menuInput && parsed.menuInput.varName) && v.value)) {
+          if (k === 'drink_name' || !drinkName) drinkName = String(v.value);
+        }
+        if (k === 'price' || (v.type === 'int' && k !== (parsed.orderInput && parsed.orderInput.varName) && v.value > 0)) {
+          if (k === 'price' || !price) price = Number(v.value);
+        }
+      }
+      const isElse = (prog.branchesTaken || []).includes('else') || (!drinkName && price === 0);
+      return {
+        ok: true,
+        isElse,
+        drinkName: drinkName || 'เครื่องดื่ม',
+        price,
+        order,
+        total: price * order,
+        receiptLines: receiptLines.length ? receiptLines : [`${drinkName} ${price * order} บาท`]
+      };
+    }
+
+    function openMinigame(opts = {}) {
+      if (opts.restart) {
+        State.mgStage = 0;
+        State.mgCodes = { s1: '', s2: '', s3: '', s4: '' };
+        State.mgCompletedStages = new Set();
+      }
+      State.view = 'minigame';
+      State.lastLesson = 'minigame';
+      State.mgHintStep = 0;
+      State.mgShowRef = false;
+      State.mgTestMode = false;
+      State.mgTestResult = null;
+      resetStepState();
+      saveProgress();
+      render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    /* Main Mini-Game Router (5 Clean Stages) */
+    function renderMinigame() {
+      const stage = document.getElementById('lesson-stage');
+      const st = Math.max(0, Math.min(4, State.mgStage || 0));
+
+      // ---- STAGE 0: Auto-Playing Cute Bubble Tea Vending Machine Showcase ----
+      if (st === 0) {
+        const sid = demoSessionId;
+        const demoParsed = parseVendingCode(MG_SAMPLE_FULL);
+        stage.innerHTML = `
+          <div class="max-w-md mx-auto py-2 sm:py-5 space-y-4 animate-pop text-center">
+            <div class="space-y-1">
+              <span class="inline-block px-3 py-0.5 rounded-full bg-pink-100 text-pink-700 text-[11px] font-extrabold">
+                🧋 มินิเกม • if / elif / else
+              </span>
+              <h2 class="font-display font-black text-xl sm:text-2xl text-duo-ink leading-tight">
+                สร้างตู้กดน้ำอัจฉริยะด้วย Python
+              </h2>
+              <p class="text-xs sm:text-sm font-semibold text-duo-muted">
+                พิมพ์โค้ดทีละส่วน เห็นตู้กดน้ำทำงานสดๆ ทันที!
+              </p>
+            </div>
+
+            <div id="mg-intro-vm">
+              ${renderVendingMachineHTML(demoParsed, { theme: 'boba', stageMode: 'logic', showBrain: true, selectedNum: '2' })}
+            </div>
+
+            <div class="pt-1">
+              <button id="btn-mg-start" type="button" class="duo-btn btn-run-glow w-full py-3.5 px-6 rounded-2xl font-extrabold text-base flex items-center justify-center gap-2">
+                <span>เริ่มสร้างตู้กดน้ำ</span><span>➜</span>
+              </button>
+            </div>
+          </div>
+        `;
+
+        // Auto-play live vending showcase loop
+        const runIntroLoop = () => {
+          const host = document.getElementById('mg-intro-vm');
+          if (!host) return;
+          host.innerHTML = renderVendingMachineHTML(demoParsed, { theme: 'boba', stageMode: 'logic', showBrain: true, selectedNum: '' });
+          scheduleDemo(() => {
+            const h = document.getElementById('mg-intro-vm');
+            if (h) h.innerHTML = renderVendingMachineHTML(demoParsed, { theme: 'boba', stageMode: 'logic', showBrain: true, selectedNum: '2' });
+          }, 900, sid);
+          scheduleDemo(() => {
+            const h = document.getElementById('mg-intro-vm');
+            if (h) h.innerHTML = renderVendingMachineHTML(demoParsed, {
+              theme: 'boba', stageMode: 'logic', showBrain: true, selectedNum: '2',
+              testResult: { ok: true, isElse: false, drinkName: 'ชาเขียว', price: 20, order: 2, total: 40, receiptLines: ['เครื่องดื่ม ชาเขียว ราคา 20 บาท จำนวน 2', 'ทั้งหมด: 40 บาท'] }
+            });
+          }, 1900, sid);
+          scheduleDemo(runIntroLoop, 4300, sid);
+        };
+        scheduleDemo(runIntroLoop, 180, sid);
+
+        document.getElementById('btn-mg-start').addEventListener('click', () => {
+          SoundEngine.playReadyGlow();
+          State.mgStage = 1;
+          State.mgHintStep = 0;
+          State.mgTestMode = false;
+          State.mgTestResult = null;
+          saveProgress();
+          render();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+        return;
+      }
+
+      // ---- STAGES 1..4: Real-Time Interactive Builder ----
+      const stageCfg = {
+        1: {
+          codeKey: 's1',
+          theme: 'boba',
+          stageMode: 'menu',
+          showBrain: false,
+          badge: 'ด่าน 1/4 • จอเมนู (print)',
+          title: 'พิมพ์เมนูขึ้นจอตู้กดน้ำ',
+          miniExCode: 'print("1. น้ำเปล่า - 10 บาท")',
+          miniExTag: 'พิมพ์แล้วเมนูจะเด้งขึ้นจอทันที!',
+          placeholder: 'print("=== ตู้กดน้ำอัจฉริยะ ===")\nprint("1. น้ำเปล่า - 10 บาท")\n...',
+          rows: 5,
+          hints: [
+            '💡 เริ่มจากหัวข้อตู้ด้วย print("=== ตู้กดน้ำอัจฉริยะ ===")',
+            '💡 เพิ่มเมนู 1-3 เช่น print("1. น้ำเปล่า - 10 บาท") แล้วขึ้นบรรทัดใหม่',
+            '💡 ใช้ format "หมายเลข. ชื่อเครื่องดื่ม - ราคา บาท" ให้ครบ 3 เมนู'
+          ],
+          helperChunks: [
+            { check: p => Boolean(p.title), code: 'print("=== ตู้กดน้ำอัจฉริยะ ===")' },
+            { check: p => p.drinks.length >= 1, code: 'print("1. น้ำเปล่า - 10 บาท")' },
+            { check: p => p.drinks.length >= 2, code: 'print("2. ชาเขียว - 20 บาท")' },
+            { check: p => p.drinks.length >= 3, code: 'print("3. กาแฟ - 25 บาท")' }
+          ],
+          getChecks: (p) => [
+            { ok: Boolean(p.title), label: 'หัวข้อตู้' },
+            { ok: p.drinks.length >= 1, label: 'เมนู 1' },
+            { ok: p.drinks.length >= 2, label: 'เมนู 2' },
+            { ok: p.drinks.length >= 3, label: 'เมนู 3' }
+          ],
+          nextLabel: 'ประกอบช่องกดปุ่ม ➜'
+        },
+        2: {
+          codeKey: 's2',
+          theme: 'boba',
+          stageMode: 'input',
+          showBrain: false,
+          badge: 'ด่าน 2/4 • ช่องกดปุ่ม (input)',
+          title: 'ประกอบช่องเลือกเมนู & จำนวนแก้ว',
+          miniExCode: 'menu = input("เลือกเมนู (1-3): ")\norder = int(input("จำนวนแก้ว: "))',
+          miniExTag: 'พิมพ์แล้วช่องกดปุ่มจะประกอบเข้าเครื่อง!',
+          placeholder: 'menu = input("กรุณาเลือกหมายเลขเมนู (1-3): ")\norder = int(input("จำนวนแก้วที่ต้องการ: "))',
+          rows: 3,
+          hints: [
+            '💡 บรรทัด 1: รับหมายเลขเมนูเป็นข้อความด้วย menu = input("...")',
+            '💡 บรรทัด 2: รับจำนวนแก้วเป็นตัวเลขด้วย order = int(input("..."))'
+          ],
+          helperChunks: [
+            { check: p => Boolean(p.menuInput), code: 'menu = input("กรุณาเลือกหมายเลขเมนู (1-3): ")' },
+            { check: p => Boolean(p.orderInput), code: 'order = int(input("จำนวนแก้วที่ต้องการ: "))' }
+          ],
+          getChecks: (p) => [
+            { ok: Boolean(p.menuInput), label: 'menu = input()' },
+            { ok: Boolean(p.orderInput), label: 'order = int(input())' }
+          ],
+          nextLabel: 'สร้างระบบไส้ใน if-else ➜'
+        },
+        3: {
+          codeKey: 's3',
+          theme: 'boba',
+          stageMode: 'logic',
+          showBrain: true,
+          badge: 'ด่าน 3/4 • ระบบไส้ใน (if / elif / else)',
+          title: 'เขียนเงื่อนไขคิดราคา แล้วลองกดน้ำจริง!',
+          miniExCode: 'if menu == "1":\n    drink_name = "น้ำเปล่า"\n    price = 10',
+          miniExTag: 'ต่อยอดเพิ่ม elif "2", elif "3", else และ print ราคารวม!',
+          placeholder: 'price = 0\ndrink_name = ""\nif menu == "1":\n    drink_name = "น้ำเปล่า"\n    price = 10\n...',
+          rows: 8,
+          hints: [
+            '💡 เริ่มจากกำหนด price = 0 และ drink_name = "" ก่อนเช็ก if',
+            '💡 ใช้ if menu == "1": ... ตามด้วย elif menu == "2": ... และ elif menu == "3": ...',
+            '💡 ปิดท้ายด้วย else: print("ขออภัย...") และ print("ทั้งหมด:", price * order, "บาท")'
+          ],
+          helperChunks: [
+            { check: p => p.hasPriceInit && p.hasDrinkNameInit, code: 'price = 0\ndrink_name = ""' },
+            { check: p => p.branches.some(b => b.kind === 'if' && b.price !== null), code: 'if menu == "1":\n    drink_name = "น้ำเปล่า"\n    price = 10' },
+            { check: p => p.branches.filter(b => b.kind === 'elif').length >= 1, code: 'elif menu == "2":\n    drink_name = "ชาเขียว"\n    price = 20' },
+            { check: p => p.branches.filter(b => b.kind === 'elif').length >= 2, code: 'elif menu == "3":\n    drink_name = "กาแฟ"\n    price = 25' },
+            { check: p => p.branches.some(b => b.kind === 'else'), code: 'else:\n    print("ขออภัย ไม่มีเมนูที่คุณเลือก")' },
+            { check: p => p.hasTotalPrint, code: 'print("เครื่องดื่ม", drink_name, "ราคา", price, "บาท", "จำนวน", order)\nprint("ทั้งหมด:", price * order, "บาท")' }
+          ],
+          getChecks: (p) => [
+            { ok: p.branches.some(b => b.kind === 'if'), label: 'if เมนู 1' },
+            { ok: p.branches.filter(b => b.kind === 'elif').length >= 2, label: 'elif ครบ' },
+            { ok: p.branches.some(b => b.kind === 'else'), label: 'else' },
+            { ok: p.hasTotalPrint, label: 'print ราคารวม' }
+          ],
+          nextLabel: 'สร้างตู้ขายน้ำปั่นของตัวเอง! 🍓➜'
+        },
+        4: {
+          codeKey: 's4',
+          theme: 'smoothie',
+          stageMode: 'smoothie',
+          showBrain: true,
+          badge: 'ด่าน 4/4 • ภารกิจสร้างเอง 🍓🥭',
+          title: 'สร้างตู้ขายน้ำปั่นของฉันเอง!',
+          miniExCode: 'print("1. สตรอว์เบอร์รีปั่น - 30 บาท")\nprint("2. มะม่วงปั่น - 35 บาท")',
+          miniExTag: 'ตั้งชื่อร้าน เมนูน้ำปั่น และราคาได้ตามใจเลย!',
+          placeholder: 'print("=== ร้านน้ำปั่นของฉัน ===")\nprint("1. สตรอว์เบอร์รีปั่น - 30 บาท")\n...',
+          rows: 9,
+          hints: [
+            '💡 ขั้น 1: print ชื่อร้าน + เมนูน้ำปั่นอย่างน้อย 2 เมนู (เช่น สตรอว์เบอร์รีปั่น, มะม่วงปั่น, แตงโมปั่น)',
+            '💡 ขั้น 2: รับค่าด้วย menu = input("...") และ order = int(input("..."))',
+            '💡 ขั้น 3: ใช้ if / elif / else ตั้งราคา แล้วสั่ง print("ทั้งหมด:", price * order, "บาท")'
+          ],
+          helperChunks: [
+            { check: p => p.drinks.length >= 2, code: 'print("=== ร้านน้ำปั่นสุดคิ้วท์ ===")\nprint("1. สตรอว์เบอร์รีปั่น - 30 บาท")\nprint("2. มะม่วงปั่น - 35 บาท")' },
+            { check: p => Boolean(p.menuInput && p.orderInput), code: 'menu = input("เลือกน้ำปั่น (1-2): ")\norder = int(input("จำนวนแก้ว: "))' },
+            { check: p => p.branches.some(b => b.kind === 'if'), code: 'price = 0\ndrink_name = ""\nif menu == "1":\n    drink_name = "สตรอว์เบอร์รีปั่น"\n    price = 30' },
+            { check: p => p.branches.some(b => b.kind === 'elif') && p.branches.some(b => b.kind === 'else'), code: 'elif menu == "2":\n    drink_name = "มะม่วงปั่น"\n    price = 35\nelse:\n    print("ไม่มีเมนูนี้")' },
+            { check: p => p.hasTotalPrint, code: 'print("น้ำปั่น", drink_name, "จำนวน", order, "แก้ว")\nprint("ทั้งหมด:", price * order, "บาท")' }
+          ],
+          getChecks: (p) => [
+            { ok: p.drinks.length >= 2, label: 'เมนู ≥ 2' },
+            { ok: Boolean(p.menuInput && p.orderInput), label: 'input ครบ' },
+            { ok: p.branches.some(b => b.kind === 'if') && p.branches.some(b => b.kind === 'else'), label: 'if / else' },
+            { ok: p.hasTotalPrint, label: 'print ราคารวม' }
+          ],
+          nextLabel: '🎉 จบมินิเกม! กลับเมนู'
+        }
+      }[st];
+
+      const getCombinedForPreview = (curText) => {
+        if (st === 1) return curText;
+        if (st === 2) return [State.mgCodes.s1 || 'print("=== ตู้กดน้ำอัจฉริยะ ===")\nprint("1. น้ำเปล่า - 10 บาท")\nprint("2. ชาเขียว - 20 บาท")\nprint("3. กาแฟ - 25 บาท")', curText].join('\n');
+        if (st === 3) {
+          const prev = [
+            State.mgCodes.s1 || 'print("=== ตู้กดน้ำอัจฉริยะ ===")\nprint("1. น้ำเปล่า - 10 บาท")\nprint("2. ชาเขียว - 20 บาท")\nprint("3. กาแฟ - 25 บาท")',
+            State.mgCodes.s2 || 'menu = input("กรุณาเลือกหมายเลขเมนู (1-3): ")\norder = int(input("จำนวนแก้วที่ต้องการ: "))'
+          ].join('\n');
+          return [prev, curText].join('\n');
+        }
+        return curText;
+      };
+
+      const curCode = State.mgCodes[stageCfg.codeKey] || '';
+      const initParsed = parseVendingCode(getCombinedForPreview(curCode));
+      const isCodeLogicStage = st === 3 || st === 4;
+
+      stage.innerHTML = `
+        <div class="max-w-lg mx-auto py-1.5 sm:py-4 space-y-3 animate-pop">
+          <!-- Compact Stage Header -->
+          <div class="flex items-center justify-between gap-2 px-0.5">
+            <div class="min-w-0">
+              <div class="text-[11px] font-extrabold ${st === 4 ? 'text-emerald-700' : 'text-pink-600'}">${stageCfg.badge}</div>
+              <h2 class="font-display font-black text-base sm:text-lg text-duo-ink leading-tight truncate">${stageCfg.title}</h2>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              ${[1, 2, 3, 4].map(n => `
+                <button type="button" data-mg-jump="${n}" class="mg-jump-btn w-6 h-6 rounded-full font-mono text-[11px] font-black border-2 transition ${
+                  n === st ? (st === 4 ? 'bg-emerald-500 text-white border-emerald-600' : 'bg-pink-500 text-white border-pink-600')
+                    : State.mgCompletedStages.has(n) ? 'bg-duo-greenLight text-duo-greenDark border-duo-green'
+                    : 'bg-white text-duo-muted border-gray-200'
+                }">${n}</button>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- Real-Time Cute Vending Machine -->
+          <div id="vm-live-host">
+            ${renderVendingMachineHTML(initParsed, {
+              theme: stageCfg.theme,
+              stageMode: stageCfg.stageMode,
+              showBrain: stageCfg.showBrain,
+              interactiveTest: State.mgTestMode,
+              selectedNum: State.mgTestMode ? (State.mgTestMenuVal || '1') : '',
+              testMenuVal: State.mgTestMenuVal || '1',
+              testOrderVal: State.mgTestOrderVal || '1',
+              testResult: State.mgTestResult
+            })}
+          </div>
+
+          <!-- Compact Short Mini-Example Strip -->
+          <div class="rounded-2xl bg-[#F8FAFC] border border-gray-200 px-3 py-2 flex items-start justify-between gap-2">
+            <div class="min-w-0 space-y-0.5">
+              <div class="text-[10px] font-extrabold text-duo-blueDark">ตัวอย่างสั้นๆ • ${stageCfg.miniExTag}</div>
+              <pre class="font-mono text-[11px] sm:text-xs font-extrabold text-duo-ink whitespace-pre-wrap break-all leading-snug">${escapeHTML(stageCfg.miniExCode)}</pre>
+            </div>
+            ${st === 4 ? `
+              <button id="btn-mg-ref" type="button" class="duo-btn shrink-0 px-2.5 py-1 rounded-xl bg-white border-2 border-duo-blue/40 text-duo-blueDark text-[11px] font-extrabold">
+                📖 ${State.mgShowRef ? 'ซ่อน' : 'ดูตู้เก่า'}
+              </button>
+            ` : ''}
+          </div>
+
+          ${st === 4 && State.mgShowRef ? `
+            <div class="rounded-2xl bg-[#1E293B] p-3 space-y-1.5 anim-pop-fast">
+              <div class="text-[10px] font-extrabold text-amber-300">📖 โค้ดตัวอย่างตู้กดน้ำก่อนหน้า (ย้อนดูได้ตลอด)</div>
+              <pre class="font-mono text-[10px] sm:text-xs text-slate-200 whitespace-pre-wrap break-all leading-relaxed max-h-40 overflow-y-auto">${escapeHTML(getMgCombinedBobaCode())}</pre>
+            </div>
+          ` : ''}
+
+          <!-- Compact Live Checklist Pills -->
+          <div id="mg-checklist" class="flex flex-wrap items-center gap-1.5"></div>
+
+          <!-- Focused Real-Time Code Editor -->
+          <div class="rounded-2xl border-2 border-gray-200 focus-within:border-duo-blue bg-white p-3 space-y-2.5">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span class="text-[11px] font-extrabold text-duo-muted">⌨️ พิมพ์โค้ดตรงนี้ (จอตู้เปลี่ยนสดทันที)</span>
+              <div class="flex items-center gap-1.5">
+                ${isCodeLogicStage ? `
+                  <button id="btn-mg-dedent" type="button" class="duo-btn px-2 py-0.5 rounded-lg bg-gray-100 border border-gray-200 text-[10px] font-extrabold text-duo-ink">⇤ ลดย่อหน้า</button>
+                ` : ''}
+                <button id="btn-mg-hint" type="button" class="duo-btn px-2.5 py-0.5 rounded-lg bg-duo-yellowLight border border-duo-yellow/70 text-[11px] font-extrabold text-duo-orangeDark">💡 คำใบ้</button>
+                <button id="btn-mg-assist" type="button" class="duo-btn px-2.5 py-0.5 rounded-lg bg-duo-purpleLight border border-duo-purple/60 text-[11px] font-extrabold text-duo-purpleDark">✨ ช่วยเขียน</button>
+              </div>
+            </div>
+
+            <textarea
+              id="code-input"
+              rows="${stageCfg.rows}"
+              placeholder="${escapeHTML(stageCfg.placeholder)}"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="off"
+              spellcheck="false"
+              class="w-full rounded-xl bg-[#F8FAFC] border border-gray-200 p-2.5 font-mono text-base sm:text-sm font-bold text-duo-ink outline-none focus:bg-white focus:border-duo-blue resize-y leading-relaxed"
+            >${escapeHTML(curCode)}</textarea>
+
+            <div id="mg-hint-box" class="hidden rounded-xl bg-duo-yellowLight/55 border border-duo-yellow px-3 py-2 text-xs font-bold text-duo-ink"></div>
+          </div>
+
+          <!-- Dynamic Action Bar (Test / Next) -->
+          <div id="mg-action-bar" class="flex flex-col sm:flex-row items-center justify-center gap-2 pt-0.5"></div>
+        </div>
+      `;
+
+      const textarea = document.getElementById('code-input');
+      const vmHost = document.getElementById('vm-live-host');
+      const chkHost = document.getElementById('mg-checklist');
+      const actHost = document.getElementById('mg-action-bar');
+      const hintBox = document.getElementById('mg-hint-box');
+
+      const bindInteractiveMachineControls = () => {
+        if (!vmHost) return;
+        vmHost.querySelectorAll('.mg-keypad-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            State.mgTestMenuVal = btn.getAttribute('data-mg-pick');
+            SoundEngine.playKeyPop(3);
+            refreshLiveMachine(true);
+          });
+        });
+        const minus = document.getElementById('btn-mg-qty-minus');
+        const plus = document.getElementById('btn-mg-qty-plus');
+        const disp = document.getElementById('btn-mg-dispense');
+        if (minus) {
+          minus.addEventListener('click', () => {
+            const cur = Math.max(1, (Number(State.mgTestOrderVal) || 1) - 1);
+            State.mgTestOrderVal = String(cur);
+            SoundEngine.playKeyPop(1);
+            refreshLiveMachine(true);
+          });
+        }
+        if (plus) {
+          plus.addEventListener('click', () => {
+            const cur = Math.min(9, (Number(State.mgTestOrderVal) || 1) + 1);
+            State.mgTestOrderVal = String(cur);
+            SoundEngine.playKeyPop(3);
+            refreshLiveMachine(true);
+          });
+        }
+        if (disp) {
+          disp.addEventListener('click', () => {
+            const full = getCombinedForPreview(State.mgCodes[stageCfg.codeKey] || '');
+            const res = runVendingMachineTest(full, State.mgTestMenuVal || '1', State.mgTestOrderVal || '1');
+            State.mgTestResult = res;
+            if (res.ok && !res.isElse) {
+              State.mgCompletedStages.add(st);
+              SoundEngine.playFanfare();
+              launchConfetti();
+              saveProgress();
+            } else if (res.ok && res.isElse) {
+              SoundEngine.playKeyPop(2);
+            } else {
+              SoundEngine.playError();
+            }
+            refreshLiveMachine(true);
+          });
+        }
+      };
+
+      let prevHadMenuInp = Boolean(initParsed.menuInput);
+      let prevHadOrderInp = Boolean(initParsed.orderInput);
+      let prevTestMode = Boolean(State.mgTestMode);
+
+      const refreshLiveMachine = (forceRebindControls = false) => {
+        const val = State.mgCodes[stageCfg.codeKey] || '';
+        const fullCode = getCombinedForPreview(val);
+        const parsed = parseVendingCode(fullCode);
+        const checks = stageCfg.getChecks(parsed);
+        const allOk = checks.every(c => c.ok);
+        const newlyAssembled = (!prevHadMenuInp && Boolean(parsed.menuInput))
+          || (!prevHadOrderInp && Boolean(parsed.orderInput))
+          || (!prevTestMode && Boolean(State.mgTestMode));
+        prevHadMenuInp = Boolean(parsed.menuInput);
+        prevHadOrderInp = Boolean(parsed.orderInput);
+        prevTestMode = Boolean(State.mgTestMode);
+
+        if (vmHost) {
+          vmHost.innerHTML = renderVendingMachineHTML(parsed, {
+            theme: stageCfg.theme,
+            stageMode: stageCfg.stageMode,
+            showBrain: stageCfg.showBrain,
+            interactiveTest: State.mgTestMode,
+            selectedNum: State.mgTestMode ? (State.mgTestMenuVal || (parsed.drinks[0] ? parsed.drinks[0].num : '1')) : '',
+            testMenuVal: State.mgTestMenuVal || (parsed.drinks[0] ? parsed.drinks[0].num : '1'),
+            testOrderVal: State.mgTestOrderVal || '1',
+            testResult: State.mgTestResult,
+            animateKeypad: newlyAssembled
+          });
+          if (State.mgTestMode || forceRebindControls) bindInteractiveMachineControls();
+        }
+
+        if (chkHost) {
+          chkHost.innerHTML = checks.map(c => `
+            <span class="px-2.5 py-1 rounded-xl text-[11px] font-extrabold border transition ${
+              c.ok ? 'bg-duo-greenLight/70 border-duo-green text-duo-greenDark' : 'bg-gray-50 border-gray-200 text-duo-muted'
+            }">${c.ok ? '✅' : '○'} ${escapeHTML(c.label)}</span>
+          `).join('');
+        }
+
+        if (actHost) {
+          if (isCodeLogicStage) {
+            const passedTest = Boolean(State.mgTestResult && State.mgTestResult.ok && !State.mgTestResult.isElse) || State.mgCompletedStages.has(st);
+            actHost.innerHTML = `
+              <button id="btn-mg-toggle-test" type="button" ${allOk ? '' : 'disabled'} class="duo-btn w-full sm:w-auto px-6 py-3 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-1.5 ${
+                allOk ? (State.mgTestMode ? 'bg-duo-purple text-white border-b-4 border-duo-purpleDark' : 'btn-run-glow') : 'bg-gray-200 text-gray-400 border-b-4 border-gray-300 cursor-not-allowed'
+              }">
+                <span>${State.mgTestMode ? '🧪 กำลังทดสอบตู้' : '▶ ทดสอบกดน้ำจริง!'}</span>
+              </button>
+              ${passedTest ? `
+                <button id="btn-mg-next" type="button" class="duo-btn btn-run-glow w-full sm:w-auto px-6 py-3 rounded-2xl font-extrabold text-sm">
+                  ${stageCfg.nextLabel}
+                </button>
+              ` : ''}
+            `;
+            const tBtn = document.getElementById('btn-mg-toggle-test');
+            if (tBtn) {
+              tBtn.addEventListener('click', () => {
+                if (!allOk) return;
+                // Syntax check via mockMode before opening keypad
+                const chk = evaluatePythonProgram(fullCode, ['1', '1']);
+                if (!chk.ok) {
+                  State.mgTestResult = { ok: false, error: chk.firstError ? chk.firstError.error : 'ลองตรวจไวยากรณ์อีกทีนะ!' };
+                  SoundEngine.playError();
+                  refreshLiveMachine(true);
+                  return;
+                }
+                State.mgTestMode = true;
+                State.mgTestMenuVal = parsed.drinks[0] ? parsed.drinks[0].num : '1';
+                State.mgTestOrderVal = '1';
+                State.mgTestResult = null;
+                SoundEngine.playReadyGlow();
+                refreshLiveMachine(true);
+                vmHost.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              });
+            }
+          } else {
+            actHost.innerHTML = `
+              <button id="btn-mg-next" type="button" ${allOk ? '' : 'disabled'} class="duo-btn w-full sm:w-auto sm:min-w-[230px] py-3.5 px-7 rounded-2xl font-extrabold text-base ${
+                allOk ? 'btn-run-glow' : 'bg-gray-200 text-gray-400 border-b-4 border-gray-300 cursor-not-allowed'
+              }">
+                ${stageCfg.nextLabel}
+              </button>
+            `;
+          }
+
+          const nextBtn = document.getElementById('btn-mg-next');
+          if (nextBtn) {
+            nextBtn.addEventListener('click', () => {
+              State.mgCompletedStages.add(st);
+              SoundEngine.playSuccess();
+              if (st < 4) {
+                State.mgStage = st + 1;
+                State.mgHintStep = 0;
+                State.mgTestMode = false;
+                State.mgTestResult = null;
+                saveProgress();
+                render();
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              } else {
+                launchConfetti();
+                SoundEngine.playFanfare();
+                saveProgress();
+                State.view = 'menu';
+                render();
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }
+            });
+          }
+        }
+      };
+
+      // Live real-time typing listener (NEVER destroys textarea!)
+      if (textarea) {
+        const onCodeUpdate = (newVal) => {
+          State.mgCodes[stageCfg.codeKey] = newVal;
+          State.mgTestResult = null;
+          scheduleSaveProgress();
+          refreshLiveMachine(false);
+        };
+        if (isCodeLogicStage) {
+          attachAutoIndent(textarea, (val) => onCodeUpdate(val));
+        } else {
+          textarea.addEventListener('input', () => onCodeUpdate(textarea.value));
+        }
+      }
+
+      const dedentBtn = document.getElementById('btn-mg-dedent');
+      if (dedentBtn && textarea) {
+        dedentBtn.addEventListener('pointerdown', (e) => e.preventDefault());
+        dedentBtn.addEventListener('click', () => {
+          dedentCurrentLineInTextarea(textarea, (val) => {
+            State.mgCodes[stageCfg.codeKey] = val;
+            refreshLiveMachine(false);
+          });
+          SoundEngine.playKeyPop(1);
+        });
+      }
+
+      const hintBtn = document.getElementById('btn-mg-hint');
+      if (hintBtn && hintBox) {
+        hintBtn.addEventListener('click', () => {
+          const msg = stageCfg.hints[State.mgHintStep % stageCfg.hints.length];
+          State.mgHintStep++;
+          hintBox.textContent = msg;
+          hintBox.classList.remove('hidden');
+          SoundEngine.playKeyPop(2);
+          focusInputEl(textarea);
+        });
+      }
+
+      const assistBtn = document.getElementById('btn-mg-assist');
+      if (assistBtn && textarea) {
+        assistBtn.addEventListener('click', () => {
+          const cur = textarea.value;
+          const parsedNow = parseVendingCode(getCombinedForPreview(cur));
+          const nextChunk = stageCfg.helperChunks.find(ch => !ch.check(parsedNow));
+          if (!nextChunk) {
+            if (hintBox) {
+              hintBox.textContent = '✅ ครบทุกส่วนแล้ว! กดปุ่มสีเขียวด้านล่างได้เลย';
+              hintBox.classList.remove('hidden');
+            }
+            SoundEngine.playReadyGlow();
+            return;
+          }
+          const sep = cur.trim().length > 0 ? '\n' : '';
+          const updated = cur.replace(/\s+$/, '') + sep + nextChunk.code;
+          textarea.value = updated;
+          State.mgCodes[stageCfg.codeKey] = updated;
+          State.mgTestResult = null;
+          SoundEngine.playKeyPop(4);
+          saveProgress();
+          refreshLiveMachine(false);
+          focusInputEl(textarea);
+        });
+      }
+
+      const refBtn = document.getElementById('btn-mg-ref');
+      if (refBtn) {
+        refBtn.addEventListener('click', () => {
+          State.mgShowRef = !State.mgShowRef;
+          SoundEngine.playKeyPop(2);
+          render();
+        });
+      }
+
+      stage.querySelectorAll('.mg-jump-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          State.mgStage = Number(btn.getAttribute('data-mg-jump'));
+          State.mgHintStep = 0;
+          State.mgTestMode = false;
+          State.mgTestResult = null;
+          SoundEngine.playKeyPop(2);
+          saveProgress();
+          render();
+        });
+      });
+
+      refreshLiveMachine(true);
+    }
+
     function render() {
       clearDemoTimers();
       updateHeaderVisibility();
-      if (COURSE_LESSON_KEYS.includes(State.view)) {
+      if (COURSE_LESSON_KEYS.includes(State.view) || State.view === 'minigame') {
         scheduleSaveProgress();
       }
       const mainEl = document.querySelector('main');
@@ -11837,17 +13008,20 @@
           mainEl.classList.add('max-w-2xl');
         }
       }
-      if (State.view === 'welcome') return renderWelcome();
-      if (State.view === 'menu') return renderMenu();
-      if (State.view === 'lesson0') return renderLesson0();
-      if (State.view === 'lesson1') return renderLesson1();
-      if (State.view === 'lesson2') return renderLesson2();
-      if (State.view === 'lesson_cast') return renderLessonCast();
-      if (State.view === 'lesson3') return renderLesson3();
-      if (State.view === 'lesson5') return renderLesson5();
-      if (State.view === 'certificate') return renderCertificate();
-      if (State.view === 'sandbox') return renderSandbox();
-      return renderWelcome();
+      if (State.view === 'welcome') renderWelcome();
+      else if (State.view === 'menu') renderMenu();
+      else if (State.view === 'lesson0') renderLesson0();
+      else if (State.view === 'lesson1') renderLesson1();
+      else if (State.view === 'lesson2') renderLesson2();
+      else if (State.view === 'lesson_cast') renderLessonCast();
+      else if (State.view === 'lesson3') renderLesson3();
+      else if (State.view === 'lesson5') renderLesson5();
+      else if (State.view === 'minigame') renderMinigame();
+      else if (State.view === 'certificate') renderCertificate();
+      else if (State.view === 'sandbox') renderSandbox();
+      else renderWelcome();
+
+      autoFocusActiveField();
     }
 
     // Quick Menu Shortcut (preserves exact progress for "ทำต่อ")
@@ -11870,6 +13044,15 @@
         State.view = 'welcome';
       } else if (State.view === 'sandbox' || State.view === 'certificate') {
         State.view = 'menu';
+      } else if (State.view === 'minigame') {
+        if (State.mgStage > 0) {
+          State.mgStage--;
+          State.mgTestMode = false;
+          State.mgTestResult = null;
+          saveProgress();
+        } else {
+          State.view = 'menu';
+        }
       } else if (LESSON_META[State.view]) {
         const meta = LESSON_META[State.view];
         if (State[meta.idxKey] > 0) {
